@@ -1,6 +1,6 @@
 import {
   addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy,
-  query, setDoc, updateDoc, where, limit as qLimit,
+  query, setDoc, updateDoc, where, limit as qLimit, type DocumentSnapshot,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "./firebase";
@@ -99,24 +99,58 @@ export async function updateUser(uid: string, patch: Partial<UserDoc>): Promise<
 // Families
 // ---------------------------------------------------------------------------
 
+/**
+ * Read a family document.
+ *
+ * LEGACY coachId: a family saved before it could have several coaches holds
+ * a single `coachId` instead of `coachIds`, until its coaches are next
+ * changed. Both read as `coachIds` here, so nothing else needs to know.
+ */
+function toFamily(snap: DocumentSnapshot): FamilyDoc {
+  const { coachId, ...data } = snap.data() as Omit<FamilyDoc, "id"> & { coachId?: string };
+  return {
+    ...data,
+    id: snap.id,
+    coachIds: Array.isArray(data.coachIds) ? data.coachIds : coachId ? [coachId] : [],
+  };
+}
+
+/**
+ * Live-subscribe to families: every family, or with `coachId` only the ones
+ * that coach is on. A family shared between coaches shows up for each.
+ */
 export function subscribeFamilies(
   cb: (families: FamilyDoc[]) => void,
   opts: { coachId?: string } = {},
   onError?: (e: Error) => void,
 ) {
   const base = collection(db, "families");
-  const q = opts.coachId
-    ? query(base, where("coachId", "==", opts.coachId))
-    : query(base);
-  return onSnapshot(
+  // LEGACY coachId: the first query finds this coach's families that were
+  // saved before `coachIds` existed. Drop it once none are left.
+  const queries = opts.coachId
+    ? [
+        query(base, where("coachId", "==", opts.coachId)),
+        query(base, where("coachIds", "array-contains", opts.coachId)),
+      ]
+    : [query(base)];
+
+  // One result per query, merged once every query has answered so the list
+  // never shows half its families. A later query's copy of a family wins.
+  const results: (FamilyDoc[] | null)[] = queries.map(() => null);
+  const emit = () => {
+    if (results.some((r) => r === null)) return;
+    const byId = new Map(results.flatMap((r) => r ?? []).map((f) => [f.id, f]));
+    cb([...byId.values()].sort((a, b) => b.createdAt - a.createdAt));
+  };
+  const stops = queries.map((q, i) => onSnapshot(
     q,
-    (snap) => cb(
-      snap.docs
-        .map((d) => ({ ...(d.data() as FamilyDoc), id: d.id }))
-        .sort((a, b) => b.createdAt - a.createdAt),
-    ),
+    (snap) => {
+      results[i] = snap.docs.map(toFamily);
+      emit();
+    },
     (e) => onError?.(e),
-  );
+  ));
+  return () => stops.forEach((stop) => stop());
 }
 
 export function subscribeFamily(
@@ -126,20 +160,21 @@ export function subscribeFamily(
 ) {
   return onSnapshot(
     doc(db, "families", familyId),
-    (snap) => cb(snap.exists() ? { ...(snap.data() as FamilyDoc), id: snap.id } : null),
+    (snap) => cb(snap.exists() ? toFamily(snap) : null),
     (e) => onError?.(e),
   );
 }
 
 export async function getFamily(familyId: string): Promise<FamilyDoc | null> {
   const snap = await getDoc(doc(db, "families", familyId));
-  return snap.exists() ? { ...(snap.data() as FamilyDoc), id: snap.id } : null;
+  return snap.exists() ? toFamily(snap) : null;
 }
 
 export const createFamily = httpsCallable<
   {
     label: string;
-    coachId?: string;
+    /** Honoured for administrators only; a coach's new family is their own. */
+    coachIds?: string[];
     parent: { name: string; goals: MemberGoals; syncId: string };
     child: { name: string; goals: MemberGoals; syncId: string };
   },
@@ -157,6 +192,14 @@ export const setSyncId = httpsCallable<
   },
   { ok: true }
 >(functions, "setSyncId");
+
+/** Choose which coaches a family belongs to (admin only): share it with a
+ *  second coach, take one off, or move it. An empty list leaves it
+ *  unassigned. */
+export const setFamilyCoaches = httpsCallable<
+  { familyId: string; coachIds: string[] },
+  { ok: true }
+>(functions, "setFamilyCoaches");
 
 export const deleteFamily = httpsCallable<{ familyId: string }, { ok: true }>(functions, "deleteFamily");
 

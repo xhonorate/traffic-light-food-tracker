@@ -6,12 +6,14 @@ import {
   deleteFamily,
   regenerateCode,
   saveFamilyDetails,
+  setFamilyCoaches,
   setSyncId,
+  subscribeCoaches,
   subscribeFamilies,
   updateFamily,
 } from "../../lib/data";
 import { formatDateTime } from "../../lib/dates";
-import { initials } from "../../lib/format";
+import { initials, pluralize } from "../../lib/format";
 import { formatKcalRange } from "../../lib/goals";
 import {
   CHILD_KCAL_TARGET,
@@ -21,6 +23,7 @@ import {
   type FamilyDoc,
   type MemberGoals,
   type MemberId,
+  type UserDoc,
 } from "../../lib/types";
 import { Layout } from "../../components/Layout";
 import {
@@ -33,6 +36,7 @@ import {
   Field,
   Input,
   Modal,
+  Select,
   Skeleton,
   Toast,
   cx,
@@ -48,6 +52,7 @@ export default function Families() {
   const navigate = useNavigate();
 
   const [families, setFamilies] = useState<FamilyDoc[] | null>(null);
+  const [coaches, setCoaches] = useState<UserDoc[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -55,12 +60,14 @@ export default function Families() {
   const [deleting, setDeleting] = useState<FamilyDoc | null>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
+  /** Admin's coach filter: "all", "none" (no coach), or a coach's uid. */
+  const [coachFilter, setCoachFilter] = useState("all");
 
   const isAdmin = claims?.role === "admin";
   // Only an administrator can open a coach account, so a coach session that
   // is a "view as" session always has an admin behind it -- and the server
-  // lets that admin keep changing Sync IDs.
-  const canEditSyncIds =
+  // lets that admin keep changing Sync IDs and who coaches a family.
+  const actsAsAdmin =
     isAdmin || (claims?.role === "coach" && Boolean(claims.impersonatedBy));
   const { nav, base } = chromeFor(claims?.role);
 
@@ -76,19 +83,70 @@ export default function Families() {
     );
   }, [user, isAdmin]);
 
+  // Coach accounts, by name: who each family belongs to, and the list an
+  // administrator assigns from.
+  useEffect(
+    () =>
+      subscribeCoaches(
+        (list) =>
+          setCoaches(
+            [...list].sort((a, b) =>
+              (a.name || a.email).localeCompare(b.name || b.email),
+            ),
+          ),
+        (e) => setError(e.message),
+      ),
+    [],
+  );
+
+  /** A family's coaches, as accounts. An id with no coach account behind it
+   *  (an administrator who created the family, say) is left out. */
+  const coachesOf = useMemo(() => {
+    const list = coaches ?? [];
+    return (f: FamilyDoc) => list.filter((c) => f.coachIds.includes(c.uid));
+  }, [coaches]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q || !families) return families ?? [];
-    return families.filter(
-      (f) =>
+    return (families ?? []).filter((f) => {
+      const inCoachFilter =
+        coachFilter === "all" ||
+        (coachFilter === "none"
+          ? coachesOf(f).length === 0
+          : f.coachIds.includes(coachFilter));
+      if (!inCoachFilter) return false;
+      return (
+        !q ||
         f.label.toLowerCase().includes(q) ||
         f.code.toLowerCase().includes(q) ||
         f.members.parent?.name?.toLowerCase().includes(q) ||
         f.members.child?.name?.toLowerCase().includes(q) ||
         f.members.parent?.syncId?.toLowerCase().includes(q) ||
-        f.members.child?.syncId?.toLowerCase().includes(q),
-    );
-  }, [families, query]);
+        f.members.child?.syncId?.toLowerCase().includes(q) ||
+        coachesOf(f).some((c) => (c.name || c.email).toLowerCase().includes(q))
+      );
+    });
+  }, [families, query, coachFilter, coachesOf]);
+  const narrowed = Boolean(query) || coachFilter !== "all";
+
+  /** Families no coach account looks after. Counted only once the coach
+   *  list has loaded, so it never flashes every family as unassigned. */
+  const unassigned = useMemo(
+    () => (isAdmin && coaches ? (families ?? []).filter((f) => coachesOf(f).length === 0).length : 0),
+    [isAdmin, coaches, families, coachesOf],
+  );
+
+  /** Who coaches a family, as its card says it. An administrator sees every
+   *  coach; a coach sees only who they share the family with. */
+  const coachLine = (f: FamilyDoc): string | null => {
+    const all = coachesOf(f);
+    const shown = isAdmin ? all : all.filter((c) => c.uid !== user?.uid);
+    if (shown.length === 0) return null;
+    const names = shown.map((c) => c.name || c.email).join(", ");
+    return isAdmin
+      ? `${pluralize(all.length, "Coach", "Coaches")}: ${names}`
+      : `Also coached by ${names}`;
+  };
 
   const openAs = async (f: FamilyDoc) => {
     setBusy(true);
@@ -109,13 +167,53 @@ export default function Families() {
         </Banner>
       )}
 
+      {unassigned > 0 && (
+        <Link to="/admin/assignments?view=none" className="mb-3 block">
+          <Banner
+            tone="warn"
+            className="flex items-center gap-2 transition-colors hover:bg-amber-100 dark:hover:bg-amber-900"
+          >
+            <span className="flex-1">
+              <strong>
+                {unassigned} {pluralize(unassigned, "family has", "families have")}
+              </strong>{" "}
+              no coach.
+            </span>
+            <span className="flex shrink-0 items-center gap-0.5 font-medium">
+              Assign coaches
+              <ChevronRightIcon className="size-4" />
+            </span>
+          </Banner>
+        </Link>
+      )}
+
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search by name, code or Sync ID"
+          placeholder={
+            isAdmin
+              ? "Search by name, code, coach or Sync ID"
+              : "Search by name, code or Sync ID"
+          }
           className="sm:max-w-xs"
         />
+        {isAdmin && (
+          <Select
+            value={coachFilter}
+            onChange={(e) => setCoachFilter(e.target.value)}
+            aria-label="Show families of"
+            className="sm:max-w-56"
+          >
+            <option value="all">All coaches</option>
+            <option value="none">No coach</option>
+            {(coaches ?? []).map((c) => (
+              <option key={c.uid} value={c.uid}>
+                {c.name || c.email}
+              </option>
+            ))}
+          </Select>
+        )}
         <Button
           variant="primary"
           className="sm:ml-auto"
@@ -143,12 +241,14 @@ export default function Families() {
         <Card>
           <EmptyState
             icon={<UsersIcon className="size-6" />}
-            title={query ? "No families match that search" : "No families yet"}
+            title={narrowed ? "No families match" : "No families yet"}
             body={
-              query ? undefined : "Add a family to generate their access code."
+              narrowed
+                ? undefined
+                : "Add a family to generate their access code."
             }
             action={
-              !query && (
+              !narrowed && (
                 <Button variant="primary" onClick={() => setAdding(true)}>
                   Add your first family
                 </Button>
@@ -178,9 +278,17 @@ export default function Families() {
                           ? `Last active ${formatDateTime(f.lastActiveAt)}`
                           : "Not signed in yet"}
                       </p>
+                      {coachLine(f) && (
+                        <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                          {coachLine(f)}
+                        </p>
+                      )}
                     </div>
                     <div className="flex shrink-0 flex-wrap justify-end gap-1">
                       {!f.active && <Badge tone="warn">Paused</Badge>}
+                      {isAdmin && coaches && coachesOf(f).length === 0 && (
+                        <Badge tone="warn">No coach</Badge>
+                      )}
                       {MEMBER_IDS.some((m) => !f.members[m]?.syncId) && (
                         <Badge tone="warn">Missing Sync ID</Badge>
                       )}
@@ -244,6 +352,11 @@ export default function Families() {
         <FamilyFormModal
           open
           syncIdsEditable
+          coaches={coaches}
+          coachesEditable={actsAsAdmin}
+          // An administrator working in a coach's account starts with that
+          // coach ticked; on their own account they start with none.
+          startingCoachIds={!isAdmin && user ? [user.uid] : []}
           onClose={() => setAdding(false)}
           onSubmit={async (v) => {
             const { data } = await createFamily(v);
@@ -253,74 +366,147 @@ export default function Families() {
       )}
 
       {editing && (
-        <FamilyFormModal
-          open
-          initial={editing}
-          syncIdsEditable={canEditSyncIds}
+        <EditFamilyModal
+          family={editing}
+          coaches={coaches}
+          actsAsAdmin={actsAsAdmin}
           onClose={() => setEditing(null)}
-          onSubmit={async (v) => {
-            await saveFamilyDetails(editing.id, v);
-            // Sync IDs go through the server, which checks they are unique.
-            if (canEditSyncIds) {
-              for (const m of MEMBER_IDS) {
-                const next = v[m].syncId;
-                if (next && next !== (editing.members[m]?.syncId ?? "")) {
-                  await setSyncId({
-                    syncId: next,
-                    target: { kind: "member", familyId: editing.id, memberId: m },
-                  });
-                }
-              }
-            }
-            setToast("Family updated");
-          }}
-          onRegenerate={async () => {
-            const { data } = await regenerateCode({ familyId: editing.id });
-            setToast(`New code: ${data.code}. Share it with the family.`);
-          }}
-          onToggleActive={async () => {
-            await updateFamily(editing.id, { active: !editing.active });
-            setToast(editing.active ? "Family paused" : "Family reactivated");
-          }}
+          onToast={setToast}
         />
       )}
 
-      <ConfirmDialog
-        open={Boolean(deleting)}
+      <DeleteFamilyDialog
+        family={deleting}
+        sharedWith={deleting && !isAdmin ? coachLine(deleting) : null}
         onClose={() => setDeleting(null)}
-        loading={busy}
-        title="Delete this family?"
-        requirePhrase={deleting?.code}
-        confirmLabel="Delete permanently"
-        body={
-          <>
-            <p>
-              <strong>{deleting?.label}</strong> and every food they have logged
-              will be permanently removed. This cannot be undone.
-            </p>
-            <p className="mt-2">
-              If you only want to stop access for now, use{" "}
-              <strong>Edit &rarr; Pause</strong> instead.
-            </p>
-          </>
-        }
-        onConfirm={async () => {
-          if (!deleting) return;
-          setBusy(true);
-          try {
-            await deleteFamily({ familyId: deleting.id });
-            setToast("Family deleted");
-            setDeleting(null);
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
+        onDeleted={() => setToast("Family deleted")}
+        onError={setError}
       />
 
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
     </Layout>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Shared with the admin's coach-assignment page.
+
+/** Edit a family: details, Sync IDs, coaches, access code and pause. */
+export function EditFamilyModal({
+  family,
+  coaches,
+  actsAsAdmin,
+  onClose,
+  onToast,
+}: {
+  family: FamilyDoc;
+  /** Every coach account, or null while they load. */
+  coaches: UserDoc[] | null;
+  /** May change Sync IDs and coaches: an administrator, or one viewing as a coach. */
+  actsAsAdmin: boolean;
+  onClose: () => void;
+  onToast: (message: string) => void;
+}) {
+  return (
+    <FamilyFormModal
+      open
+      initial={family}
+      syncIdsEditable={actsAsAdmin}
+      coaches={coaches}
+      coachesEditable={actsAsAdmin}
+      onClose={onClose}
+      onSubmit={async (v) => {
+        await saveFamilyDetails(family.id, v);
+        // Sync IDs go through the server, which checks they are unique.
+        if (actsAsAdmin) {
+          for (const m of MEMBER_IDS) {
+            const next = v[m].syncId;
+            if (next && next !== (family.members[m]?.syncId ?? "")) {
+              await setSyncId({
+                syncId: next,
+                target: { kind: "member", familyId: family.id, memberId: m },
+              });
+            }
+          }
+        }
+        // Last, because an administrator working in a coach's account
+        // loses the family the moment they take that coach off it.
+        if (v.coachIds && !sameIds(v.coachIds, family.coachIds)) {
+          await setFamilyCoaches({
+            familyId: family.id,
+            coachIds: v.coachIds,
+          });
+        }
+        onToast("Family updated");
+      }}
+      onRegenerate={async () => {
+        const { data } = await regenerateCode({ familyId: family.id });
+        onToast(`New code: ${data.code}. Share it with the family.`);
+      }}
+      onToggleActive={async () => {
+        await updateFamily(family.id, { active: !family.active });
+        onToast(family.active ? "Family paused" : "Family reactivated");
+      }}
+    />
+  );
+}
+
+/** Typed-code confirmation before a family and its log are deleted. */
+export function DeleteFamilyDialog({
+  family,
+  sharedWith,
+  onClose,
+  onDeleted,
+  onError,
+}: {
+  /** The family to delete; null keeps the dialog closed. */
+  family: FamilyDoc | null;
+  /** "Also coached by …", for a coach deleting a family they share. */
+  sharedWith?: string | null;
+  onClose: () => void;
+  onDeleted: () => void;
+  onError: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <ConfirmDialog
+      open={Boolean(family)}
+      onClose={onClose}
+      loading={busy}
+      title="Delete this family?"
+      requirePhrase={family?.code}
+      confirmLabel="Delete permanently"
+      body={
+        <>
+          <p>
+            <strong>{family?.label}</strong> and every food they have logged
+            will be permanently removed. This cannot be undone.
+          </p>
+          {sharedWith && (
+            <p className="mt-2 rounded-lg bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+              {sharedWith}, who will lose this family too.
+            </p>
+          )}
+          <p className="mt-2">
+            If you only want to stop access for now, use{" "}
+            <strong>Edit &rarr; Pause</strong> instead.
+          </p>
+        </>
+      }
+      onConfirm={async () => {
+        if (!family) return;
+        setBusy(true);
+        try {
+          await deleteFamily({ familyId: family.id });
+          onDeleted();
+          onClose();
+        } catch (e) {
+          onError((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    />
   );
 }
 
@@ -376,8 +562,14 @@ const GOAL_FIELDS = [
   { key: "dailyKcal" as const, label: "Calories", hint: `target ±${KCAL_BAND}` },
 ];
 
+const sameIds = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
+
 interface FamilyFormValues {
   label: string;
+  /** The coaches ticked. Present only when the person at the form may choose
+   *  them; left out, the server keeps (or, for a new family, decides) them. */
+  coachIds?: string[];
   parent: { name: string; goals: MemberGoals; syncId: string };
   child: { name: string; goals: MemberGoals; syncId: string };
 }
@@ -388,6 +580,9 @@ function FamilyFormModal({
   onSubmit,
   initial,
   syncIdsEditable = false,
+  coaches,
+  coachesEditable = false,
+  startingCoachIds = [],
   onRegenerate,
   onToggleActive,
 }: {
@@ -397,6 +592,12 @@ function FamilyFormModal({
   initial?: FamilyDoc;
   /** Sync IDs are required when creating; afterwards only admins change them. */
   syncIdsEditable?: boolean;
+  /** Every coach account, or null while they load. */
+  coaches: UserDoc[] | null;
+  /** Only administrators choose which coaches a family belongs to. */
+  coachesEditable?: boolean;
+  /** Coaches ticked on a new family before anyone touches the list. */
+  startingCoachIds?: string[];
   onRegenerate?: () => Promise<void>;
   onToggleActive?: () => Promise<void>;
 }) {
@@ -413,6 +614,12 @@ function FamilyFormModal({
   const [childSyncId, setChildSyncId] = useState(
     initial?.members.child?.syncId ?? "",
   );
+  const [coachIds, setCoachIds] = useState<string[]>(
+    initial?.coachIds ?? startingCoachIds,
+  );
+  // Counted against real coach accounts, so an id with none behind it does
+  // not read as a coach.
+  const tickedCoaches = (coaches ?? []).filter((c) => coachIds.includes(c.uid));
 
   // Goals are edited as strings so a half-typed number does not snap back.
   const asDraft = (g: MemberGoals) => ({
@@ -452,6 +659,10 @@ function FamilyFormModal({
     syncMissing("child", childSyncId) ||
     syncClash;
 
+  /** Coaches and the access code sit in a third column beside the members.
+   *  A coach adding a family sees neither. */
+  const hasSide = coachesEditable || Boolean(initial);
+
   const submit = async () => {
     if (invalid) return;
     setBusy(true);
@@ -459,6 +670,9 @@ function FamilyFormModal({
     try {
       await onSubmit({
         label: label.trim(),
+        ...(coachesEditable && coaches
+          ? { coachIds: tickedCoaches.map((c) => c.uid) }
+          : {}),
         parent: {
           name: parentName.trim(),
           goals: toGoals(parentGoals),
@@ -483,6 +697,9 @@ function FamilyFormModal({
       open={open}
       onClose={onClose}
       title={initial ? "Edit family" : "Add a family"}
+      // Wide enough to lay the form out in columns, so it fits on a laptop
+      // screen without scrolling. Narrower when there is no side column.
+      size={hasSide ? "xl" : "lg"}
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>
@@ -517,157 +734,226 @@ function FamilyFormModal({
           />
         </Field>
 
-        {(
-          [
-            {
-              key: "parent",
-              title: "Parent",
-              name: parentName,
-              setName: setParentName,
-              syncId: parentSyncId,
-              setSyncId: setParentSyncId,
-              goals: parentGoals,
-              setGoals: setParentGoals,
-            },
-            {
-              key: "child",
-              title: "Child",
-              name: childName,
-              setName: setChildName,
-              syncId: childSyncId,
-              setSyncId: setChildSyncId,
-              goals: childGoals,
-              setGoals: setChildGoals,
-            },
-          ] as const
-        ).map((m) => (
-          <fieldset
-            key={m.key}
-            className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
-          >
-            <legend className="px-1 text-sm font-semibold text-slate-700 dark:text-slate-300">
-              {m.title}
-            </legend>
-            <Field label="Name or initials" required>
-              <Input
-                value={m.name}
-                onChange={(e) => m.setName(e.target.value)}
-                placeholder={m.key === "parent" ? "e.g. J.S." : "e.g. A.S."}
-              />
-            </Field>
-            <div className="mt-3">
-              <Field
-                label="Sync ID"
-                required={syncIdsEditable}
-                hint={
-                  syncIdsEditable
-                    ? "From the external platform. Links this person across systems."
-                    : "Only an administrator can change this"
-                }
-              >
+        <div
+          className={cx(
+            "grid items-start gap-4 md:grid-cols-2",
+            hasSide && "lg:grid-cols-3",
+          )}
+        >
+          {(
+            [
+              {
+                key: "parent",
+                title: "Parent",
+                name: parentName,
+                setName: setParentName,
+                syncId: parentSyncId,
+                setSyncId: setParentSyncId,
+                goals: parentGoals,
+                setGoals: setParentGoals,
+              },
+              {
+                key: "child",
+                title: "Child",
+                name: childName,
+                setName: setChildName,
+                syncId: childSyncId,
+                setSyncId: setChildSyncId,
+                goals: childGoals,
+                setGoals: setChildGoals,
+              },
+            ] as const
+          ).map((m) => (
+            <fieldset
+              key={m.key}
+              className="min-w-0 rounded-xl border border-slate-200 p-3 dark:border-slate-800"
+            >
+              <legend className="px-1 text-sm font-semibold text-slate-700 dark:text-slate-300">
+                {m.title}
+              </legend>
+              <Field label="Name or initials" required>
                 <Input
-                  value={m.syncId}
-                  onChange={(e) => m.setSyncId(e.target.value)}
-                  disabled={!syncIdsEditable}
-                  placeholder={syncIdsEditable ? "e.g. 1234abcd" : "Not linked yet"}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
+                  value={m.name}
+                  onChange={(e) => m.setName(e.target.value)}
+                  placeholder={m.key === "parent" ? "e.g. J.S." : "e.g. A.S."}
                 />
               </Field>
-            </div>
-            <p className="mt-3 mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-              Daily goals
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {GOAL_FIELDS.map((g) => {
-                // The child's calorie target is fixed by the program.
-                const locked = g.key === "dailyKcal" && m.key === "child";
-                return (
-                  <Field
-                    key={g.key}
-                    label={g.label}
-                    hint={
-                      g.key === "dailyKcal"
-                        ? locked
-                          ? `fixed · ${kcalHint(m.goals)}`
-                          : kcalHint(m.goals)
-                        : g.hint
-                    }
-                  >
-                    <Input
-                      type="number"
-                      min="0"
-                      inputMode="numeric"
-                      value={locked ? String(CHILD_KCAL_TARGET) : m.goals[g.key]}
-                      disabled={locked}
-                      title={
-                        locked
-                          ? "The child's calorie target is set by the program"
-                          : undefined
-                      }
-                      onChange={(e) =>
-                        m.setGoals({ ...m.goals, [g.key]: e.target.value })
-                      }
-                    />
-                  </Field>
-                );
-              })}
-            </div>
-          </fieldset>
-        ))}
-
-        {initial && (
-          <div className="space-y-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-            <div>
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Access code
-              </p>
-              <div className="mt-1.5">
-                <CodeBadge code={initial.code} />
+              <div className="mt-3">
+                <Field
+                  label="Sync ID"
+                  required={syncIdsEditable}
+                  hint={
+                    syncIdsEditable
+                      ? "From the external platform. Links this person across systems."
+                      : "Only an administrator can change this"
+                  }
+                >
+                  <Input
+                    value={m.syncId}
+                    onChange={(e) => m.setSyncId(e.target.value)}
+                    disabled={!syncIdsEditable}
+                    placeholder={syncIdsEditable ? "e.g. 1234abcd" : "Not linked yet"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                  />
+                </Field>
               </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {onRegenerate && (
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await onRegenerate();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  disabled={busy}
-                >
-                  Issue a new code
-                </Button>
+              <p className="mt-3 mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                Daily goals
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {GOAL_FIELDS.map((g) => {
+                  // The child's calorie target is fixed by the program.
+                  const locked = g.key === "dailyKcal" && m.key === "child";
+                  return (
+                    <Field
+                      key={g.key}
+                      label={g.label}
+                      hint={
+                        g.key === "dailyKcal"
+                          ? locked
+                            ? `fixed · ${kcalHint(m.goals)}`
+                            : kcalHint(m.goals)
+                          : g.hint
+                      }
+                    >
+                      <Input
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={locked ? String(CHILD_KCAL_TARGET) : m.goals[g.key]}
+                        disabled={locked}
+                        title={
+                          locked
+                            ? "The child's calorie target is set by the program"
+                            : undefined
+                        }
+                        onChange={(e) =>
+                          m.setGoals({ ...m.goals, [g.key]: e.target.value })
+                        }
+                      />
+                    </Field>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ))}
+          {hasSide && (
+            <div className="grid items-start gap-4 md:col-span-2 md:grid-cols-2 lg:col-span-1 lg:grid-cols-1">
+              {coachesEditable ? (
+                <fieldset className="min-w-0 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <legend className="px-1 text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Coaches
+                  </legend>
+                  {coaches === null ? (
+                    <Skeleton className="h-9" />
+                  ) : coaches.length === 0 ? (
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      There are no coaches yet. Add one from the Coaches page.
+                    </p>
+                  ) : (
+                    <ul className="max-h-40 overflow-y-auto">
+                      {coaches.map((c) => (
+                        <li key={c.uid}>
+                          <label className="flex items-center gap-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={coachIds.includes(c.uid)}
+                              onChange={(e) =>
+                                setCoachIds(
+                                  e.target.checked
+                                    ? [...coachIds, c.uid]
+                                    : coachIds.filter((id) => id !== c.uid),
+                                )
+                              }
+                              className="size-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {c.name || c.email}
+                            </span>
+                            {c.disabled && <Badge tone="warn">Disabled</Badge>}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    {tickedCoaches.length === 0
+                      ? "With no coach ticked, only administrators can see this family."
+                      : "Each coach ticked can see this family, set its goals and open it."}
+                  </p>
+                </fieldset>
+              ) : (
+                initial &&
+                tickedCoaches.length > 1 && (
+                  <div>
+                    <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                      Coaches
+                    </p>
+                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+                      {tickedCoaches.map((c) => c.name || c.email).join(", ")}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Only an administrator can change this
+                    </p>
+                  </div>
+                )
               )}
-              {onToggleActive && (
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await onToggleActive();
-                      onClose();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  disabled={busy}
-                >
-                  {initial.active ? "Pause access" : "Reactivate"}
-                </Button>
+              {initial && (
+                <div className="space-y-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                  <div>
+                    <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                      Access code
+                    </p>
+                    <div className="mt-1.5">
+                      <CodeBadge code={initial.code} />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {onRegenerate && (
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await onRegenerate();
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        disabled={busy}
+                      >
+                        Issue a new code
+                      </Button>
+                    )}
+                    {onToggleActive && (
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await onToggleActive();
+                            onClose();
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        disabled={busy}
+                      >
+                        {initial.active ? "Pause access" : "Reactivate"}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Issuing a new code immediately invalidates the old one. Their
+                    logged data is kept.
+                  </p>
+                </div>
               )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Issuing a new code immediately invalidates the old one. Their
-              logged data is kept.
-            </p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </Modal>
   );

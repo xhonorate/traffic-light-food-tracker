@@ -16,6 +16,8 @@ export const COACH_NAV: NavItem[] = [
 export const ADMIN_NAV: NavItem[] = [
   { to: "/admin", label: "Overview", icon: Icons.chart, end: true },
   { to: "/admin/coaches", label: "Coaches", icon: Icons.people },
+  { to: "/admin/families", label: "Families", icon: Icons.home },
+  { to: "/admin/assignments", label: "Assign", icon: Icons.link },
   { to: "/admin/rules", label: "Rules", icon: Icons.rules },
   { to: "/admin/export", label: "Export", icon: Icons.download },
 ];

@@ -199,7 +199,7 @@ export function Modal({
   open, onClose, title, children, footer, size = "md",
 }: {
   open: boolean; onClose: () => void; title: ReactNode; children: ReactNode;
-  footer?: ReactNode; size?: "sm" | "md" | "lg";
+  footer?: ReactNode; size?: "sm" | "md" | "lg" | "xl";
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -225,7 +225,7 @@ export function Modal({
 
   if (!open) return null;
 
-  const widths = { sm: "sm:max-w-sm", md: "sm:max-w-lg", lg: "sm:max-w-2xl" };
+  const widths = { sm: "sm:max-w-sm", md: "sm:max-w-lg", lg: "sm:max-w-2xl", xl: "sm:max-w-5xl" };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">

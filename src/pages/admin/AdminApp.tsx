@@ -4,6 +4,7 @@ import { ADMIN_NAV } from "../../components/navs";
 import ExportPanel from "../../components/ExportPanel";
 import Overview from "./Overview";
 import Coaches from "./Coaches";
+import Assignments from "./Assignments";
 import RulesEditor from "./RulesEditor";
 import Settings from "./Settings";
 import Families from "../coach/Families";
@@ -22,6 +23,7 @@ export default function AdminApp() {
     <Routes>
       <Route index element={<Overview />} />
       <Route path="coaches" element={<Coaches />} />
+      <Route path="assignments" element={<Assignments />} />
       <Route path="rules" element={<RulesEditor />} />
       <Route path="export" element={<AdminExport />} />
       <Route path="settings" element={<Settings />} />

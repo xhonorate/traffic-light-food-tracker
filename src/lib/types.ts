@@ -224,7 +224,10 @@ export const MEAL_LABEL: Record<Meal, string> = {
 export interface FamilyDoc {
   id: string;
   code: string;
-  coachId: string;
+  /** Uids of every coach this family belongs to. Empty means unassigned:
+   *  only administrators see it. Changed only through the
+   *  `setFamilyCoaches` function. */
+  coachIds: string[];
   label: string;
   active: boolean;
   createdAt: number;

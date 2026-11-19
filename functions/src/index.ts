@@ -10,7 +10,8 @@
 import { applicationDefault, initializeApp } from "firebase-admin/app";
 import { getAuth, type UserRecord } from "firebase-admin/auth";
 import {
-  getFirestore, type DocumentReference, type DocumentSnapshot, type Query, type Transaction,
+  FieldValue, getFirestore,
+  type DocumentReference, type DocumentSnapshot, type Query, type Transaction,
 } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest, type CallableRequest } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
@@ -146,6 +147,45 @@ function readGoals(v: unknown, who: "Parent" | "Child"): MemberGoals {
       ? CHILD_KCAL_TARGET
       : nonNegInt(g.dailyKcal ?? PARENT_KCAL_DEFAULT, `${who} daily calorie target`, 20000),
   };
+}
+
+/**
+ * The uids of every coach a family belongs to. A family can have several, or
+ * none (unassigned: only administrators see it).
+ *
+ * LEGACY coachId: a family saved before it could have several coaches holds a
+ * single `coachId` string instead. Every write to `coachIds` removes that
+ * field, so the two never disagree.
+ */
+function coachIdsOf(family: Record<string, unknown> | undefined): string[] {
+  if (Array.isArray(family?.coachIds)) {
+    return family.coachIds.filter((x): x is string => typeof x === "string");
+  }
+  return typeof family?.coachId === "string" && family.coachId ? [family.coachId] : [];
+}
+
+/** Far more than any real family has; it only bounds an untrusted list. */
+const MAX_COACHES_PER_FAMILY = 50;
+
+/** Validate a list of coach uids from an untrusted client. Every one must be
+ *  an existing coach account; duplicates are dropped. Empty is allowed. */
+async function readCoachIds(v: unknown): Promise<string[]> {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x || x.includes("/"))) {
+    throw new HttpsError("invalid-argument", "Coaches must be a list of coach accounts.");
+  }
+  const ids = [...new Set(v as string[])];
+  if (ids.length > MAX_COACHES_PER_FAMILY) {
+    throw new HttpsError("invalid-argument", "That is too many coaches for one family.");
+  }
+  if (ids.length === 0) return [];
+  const snaps = await db.getAll(...ids.map((id) => db.doc(`users/${id}`)));
+  if (snaps.some((snap) => snap.data()?.role !== "coach")) {
+    throw new HttpsError(
+      "invalid-argument",
+      "One of those coaches no longer has an account. Refresh the page and try again.",
+    );
+  }
+  return ids;
 }
 
 /**
@@ -409,11 +449,9 @@ export const createCoach = onCall(async (req) => {
   const email = readEmail(req.data?.email);
   const name = str(req.data?.name, "Name", 120);
   const role = req.data?.role === "admin" ? "admin" : "coach";
-  // Coaches exist on the external platform first, so they always arrive with
-  // a Sync ID. Administrators are local to this app and may have none.
-  const syncId = role === "coach" || req.data?.syncId
-    ? readSyncId(req.data?.syncId, "Sync ID")
-    : null;
+  // Optional for everyone: 3C does not roster coaches by Sync ID yet, so
+  // coaches are added by hand without one.
+  const syncId = req.data?.syncId ? readSyncId(req.data.syncId, "Sync ID") : null;
 
   return createStaffAccount({ email, name, role, syncId });
 });
@@ -430,16 +468,27 @@ export const deleteCoach = onCall(async (req) => {
   return { ok: true as const };
 });
 
-/** Remove a coach or admin. Their families are kept, unassigned. Shared by
- *  the admin screen and the external API. */
+/** Remove a coach or admin. Their families are kept: any other coaches stay
+ *  on them, and a family left with none becomes unassigned. Shared by the
+ *  admin screen and the external API. */
 async function deleteStaffAccount(uid: string): Promise<{ detachedFamilies: number }> {
-  // Never orphan data silently: detach the families first so they remain
-  // visible to other admins and can be reassigned.
-  const owned = await db.collection("families").where("coachId", "==", uid).get();
+  // Never orphan data silently: take the coach off their families first so
+  // those remain visible to admins and can be reassigned.
+  const [current, legacy] = await Promise.all([
+    db.collection("families").where("coachIds", "array-contains", uid).get(),
+    // LEGACY coachId: families saved before they could have several coaches.
+    db.collection("families").where("coachId", "==", uid).get(),
+  ]);
+  const legacyOnly = legacy.docs.filter((d) => !Array.isArray(d.data().coachIds));
+  const detachedFamilies = current.size + legacyOnly.length;
+
   const userSnap = await db.doc(`users/${uid}`).get();
   const syncId = userSnap.data()?.syncId as string | undefined;
   const batch = db.batch();
-  owned.docs.forEach((d) => batch.update(d.ref, { coachId: "" }));
+  current.docs.forEach((d) => batch.update(d.ref, {
+    coachIds: FieldValue.arrayRemove(uid), coachId: FieldValue.delete(),
+  }));
+  legacyOnly.forEach((d) => batch.update(d.ref, { coachIds: [], coachId: FieldValue.delete() }));
   batch.delete(db.doc(`users/${uid}`));
   // Free the Sync ID so the external platform can link it again.
   if (syncId) batch.delete(syncRef(syncId));
@@ -449,8 +498,8 @@ async function deleteStaffAccount(uid: string): Promise<{ detachedFamilies: numb
     logger.warn("Auth user already gone", { uid, error: (e as Error).message });
   });
 
-  logger.info("Account deleted", { uid, detachedFamilies: owned.size });
-  return { detachedFamilies: owned.size };
+  logger.info("Account deleted", { uid, detachedFamilies });
+  return { detachedFamilies };
 }
 
 // ---------------------------------------------------------------------------
@@ -465,8 +514,8 @@ interface NewMember {
 
 interface NewFamily {
   label: string;
-  /** Owning coach's uid, or "" for unassigned. */
-  coachId: string;
+  /** Uids of the family's coaches. Empty for unassigned. */
+  coachIds: string[];
   active: boolean;
   parent: NewMember;
   child: NewMember;
@@ -490,7 +539,7 @@ async function createFamilyRecord(f: NewFamily): Promise<{ familyId: string; cod
     await db.runTransaction(async (tx) => {
       await assertSyncIdsFree(claims, tx);
       tx.set(ref, {
-        code, coachId: f.coachId, label: f.label, active: f.active,
+        code, coachIds: f.coachIds, label: f.label, active: f.active,
         createdAt: Date.now(), lastActiveAt: null,
         members: {
           parent: { name: f.parent.name, goals: f.parent.goals, syncId: f.parent.syncId },
@@ -510,7 +559,7 @@ async function createFamilyRecord(f: NewFamily): Promise<{ familyId: string; cod
   await auth.createUser({ uid: familyUid(ref.id), displayName: f.label }).catch(() => undefined);
   await auth.setCustomUserClaims(familyUid(ref.id), { role: "family", familyId: ref.id });
 
-  logger.info("Family created", { familyId: ref.id, coachId: f.coachId });
+  logger.info("Family created", { familyId: ref.id, coachIds: f.coachIds });
   return { familyId: ref.id, code };
 }
 
@@ -520,13 +569,14 @@ export const createFamily = onCall(async (req) => {
 
   const label = str(req.data?.label, "Family name", 120);
 
-  // An admin may create on a coach's behalf; a coach always owns their own.
-  const coachId = caller.role === "admin" && typeof req.data?.coachId === "string" && req.data.coachId
-    ? req.data.coachId
-    : caller.uid;
+  // An administrator picks the coaches, and may pick none. A coach's new
+  // family is their own; sharing it is an administrator's call.
+  const coachIds = Array.isArray(req.data?.coachIds) && (await actsAsAdmin(caller))
+    ? await readCoachIds(req.data.coachIds)
+    : caller.role === "coach" ? [caller.uid] : [];
 
   return createFamilyRecord({
-    label, coachId, active: true,
+    label, coachIds, active: true,
     parent: {
       name: str(req.data?.parent?.name, "Parent name", 80),
       goals: readGoals(req.data?.parent?.goals, "Parent"),
@@ -590,7 +640,31 @@ export const setSyncId = onCall(async (req) => {
 });
 
 /**
- * A coach may only touch their own families; an admin may touch any.
+ * Choose which coaches a family belongs to. This is how a family is shared
+ * with a second coach, taken off one, or moved to someone else; an empty list
+ * leaves it unassigned. Admin only, like Sync IDs: a coach cannot hand out,
+ * or take, access to a family.
+ */
+export const setFamilyCoaches = onCall(async (req) => {
+  const caller = requireRole(req, "admin", "coach");
+  if (!(await actsAsAdmin(caller))) {
+    throw new HttpsError("permission-denied", "Only administrators can change a family's coaches.");
+  }
+  // The human behind a "view as" session must still be active too.
+  await assertEnabled(rootActor(caller));
+  const familyId = str(req.data?.familyId, "Family id");
+  const coachIds = await readCoachIds(req.data?.coachIds);
+
+  const ref = db.doc(`families/${familyId}`);
+  if (!(await ref.get()).exists) throw new HttpsError("not-found", "That family no longer exists.");
+  await ref.update({ coachIds, coachId: FieldValue.delete() });
+
+  logger.info("Family coaches set", { familyId, coachIds, by: rootActor(caller) });
+  return { ok: true as const };
+});
+
+/**
+ * A coach may only touch the families they coach; an admin may touch any.
  *
  * `treatAsAdmin` lets an admin who is currently viewing as a coach keep their
  * own authority. Without it an admin part-way down a "view as" chain would be
@@ -601,8 +675,8 @@ async function assertFamilyAccess(caller: Caller, familyId: string, treatAsAdmin
   const snap = await db.doc(`families/${familyId}`).get();
   if (!snap.exists) throw new HttpsError("not-found", "That family no longer exists.");
   const isAdmin = treatAsAdmin || caller.role === "admin";
-  if (!isAdmin && snap.data()?.coachId !== caller.uid) {
-    throw new HttpsError("permission-denied", "That family belongs to another coach.");
+  if (!isAdmin && !coachIdsOf(snap.data()).includes(caller.uid)) {
+    throw new HttpsError("permission-denied", "You are not one of that family's coaches.");
   }
   return snap;
 }
@@ -1098,13 +1172,21 @@ export const recordLogin = onCall(async (req) => {
 //   POST /api/coaches           create or update a coach, keyed by syncId
 //   POST /api/families          create or update a family, keyed by the
 //                               members' syncIds
-//   DELETE /api/coaches/{syncId}   delete a coach; families become unassigned
+//   DELETE /api/coaches/{syncId}   delete a coach; their families are kept
 //   DELETE /api/families/{syncId}  delete the family either member belongs to
+//
+// The coach and family routes (auto-rostering) are switched off by
+// ROSTERING_API_ENABLED below: 3C is not using them yet, so they answer 404
+// and are left out of openapi.yaml. Flip the flag and restore those sections
+// of openapi.yaml (see git history) to bring them back.
 //
 // The full contract is in openapi.yaml at the repo root.
 //
 // The data routes take optional `from` / `to` query bounds (YYYY-MM-DD).
 // ---------------------------------------------------------------------------
+
+/** Off until 3C rosters coaches and families through the API. */
+const ROSTERING_API_ENABLED = false;
 
 type Body = Record<string, unknown>;
 
@@ -1163,6 +1245,30 @@ async function coachUidFor(syncId: string): Promise<string> {
     throw new HttpsError("invalid-argument", `No coach has Sync ID ${syncId}.`);
   }
   return owner.uid;
+}
+
+/**
+ * The family's coaches as 3C names them. `coachSyncIds` lists every coach
+ * and replaces whoever was there; the older single `coachSyncId` still works.
+ * Neither present means "leave the coaches as they are".
+ */
+async function readCoachSyncIds(body: Body): Promise<string[] | undefined> {
+  let raw: unknown[];
+  if (body.coachSyncIds !== undefined && body.coachSyncIds !== null) {
+    if (!Array.isArray(body.coachSyncIds)) {
+      throw new HttpsError("invalid-argument", "coachSyncIds must be a list of Sync IDs.");
+    }
+    raw = body.coachSyncIds;
+  } else if (typeof body.coachSyncId === "string" && body.coachSyncId) {
+    raw = [body.coachSyncId];
+  } else {
+    return undefined;
+  }
+  if (raw.length > MAX_COACHES_PER_FAMILY) {
+    throw new HttpsError("invalid-argument", "That is too many coaches for one family.");
+  }
+  const uids = await Promise.all(raw.map((v) => coachUidFor(readSyncId(v, "Coach Sync ID"))));
+  return [...new Set(uids)];
 }
 
 /**
@@ -1283,9 +1389,7 @@ async function apiUpsertFamily(body: Body) {
       rawGoals: raw.goals,
     }];
   })) as Record<MemberId, { syncId: string; name: string; rawGoals: unknown }>;
-  const coachId = typeof body.coachSyncId === "string" && body.coachSyncId
-    ? await coachUidFor(readSyncId(body.coachSyncId, "coachSyncId"))
-    : undefined;
+  const coachIds = await readCoachSyncIds(body);
   const active = optionalBool(body.active, "active");
 
   if (input.parent.syncId === input.child.syncId) {
@@ -1299,7 +1403,7 @@ async function apiUpsertFamily(body: Body) {
 
   if (!pOwner && !cOwner) {
     const { familyId, code } = await createFamilyRecord({
-      label, coachId: coachId ?? "", active: active ?? true,
+      label, coachIds: coachIds ?? [], active: active ?? true,
       parent: { name: input.parent.name, syncId: input.parent.syncId, goals: goalsFor("parent") },
       child: { name: input.child.name, syncId: input.child.syncId, goals: goalsFor("child") },
     });
@@ -1325,7 +1429,10 @@ async function apiUpsertFamily(body: Body) {
     // Goals are coach territory; only overwrite them when 3C sends some.
     if (input[m].rawGoals !== undefined) patch[`members.${m}.goals`] = goalsFor(m);
   }
-  if (coachId !== undefined) patch.coachId = coachId;
+  if (coachIds !== undefined) {
+    patch.coachIds = coachIds;
+    patch.coachId = FieldValue.delete();
+  }
   if (active !== undefined) patch.active = active;
   await ref.update(patch);
 
@@ -1334,8 +1441,8 @@ async function apiUpsertFamily(body: Body) {
   return { created: false, familyId: ref.id, accessCode: code };
 }
 
-/** Delete the coach linked to this Sync ID. Their families are kept and
- *  become unassigned, exactly as when an admin deletes a coach in the app. */
+/** Delete the coach linked to this Sync ID. Their families are kept, exactly
+ *  as when an admin deletes a coach in the app. */
 async function apiDeleteCoach(syncId: string) {
   const owner = (await syncRef(syncId).get()).data() as SyncOwner | undefined;
   if (owner?.kind !== "staff") {
@@ -1429,6 +1536,11 @@ export const api = onRequest({ secrets: [SYNC_API_KEY] }, async (req, res) => {
         ? await apiOneMember(readSyncId(id, "Sync ID"), from, to)
         : { data: await apiAllMembers(from, to) };
       res.status(200).json({ errorMessage: null, ...payload });
+      return;
+    }
+
+    if (!ROSTERING_API_ENABLED && (resource === "coaches" || resource === "families")) {
+      fail(404, "No such API route.");
       return;
     }
 

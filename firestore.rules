@@ -4,7 +4,8 @@ rules_version = '2';
 // Access model
 //
 //   admin   - everything
-//   coach   - only the families whose `coachId` is their own uid
+//   coach   - only the families that list their uid in `coachIds`; a family
+//             can have several coaches, or none
 //   family  - only their own family document and its logs
 //
 // Roles come from custom claims minted by Cloud Functions, never from a
@@ -52,11 +53,23 @@ service cloud.firestore {
         && memberSyncId(request.resource.data, 'child') == memberSyncId(resource.data, 'child');
     }
 
+    // Is this caller one of the family's coaches? `coachIds` lists them all.
+    //
+    // LEGACY coachId: a family saved before it could have several coaches
+    // holds a single `coachId` instead. Cloud Functions remove that field
+    // whenever they write `coachIds`, and no client may write either, so a
+    // `coachId` that is still present is still accurate.
+    function coachesFamily(data) {
+      return isCoach()
+        && (request.auth.uid in data.get('coachIds', [])
+            || data.get('coachId', '') == request.auth.uid);
+    }
+
     // Can this caller see a given family's records at all?
     function canReadFamily(familyId) {
       return isAdmin()
         || (isFamily() && familyId == myFamilyId())
-        || (isCoach() && familyDoc(familyId).coachId == request.auth.uid);
+        || coachesFamily(familyDoc(familyId));
     }
 
     // -----------------------------------------------------------------------
@@ -109,18 +122,22 @@ service cloud.firestore {
     // -----------------------------------------------------------------------
     match /families/{familyId} {
       // `list` for a coach is safe because the client query filters on
-      // coachId, which Firestore verifies against this condition.
+      // coachIds (or the legacy coachId), which Firestore verifies against
+      // this condition.
       allow read: if isAdmin()
         || (isFamily() && familyId == myFamilyId())
-        || (isCoach() && resource.data.coachId == request.auth.uid);
+        || coachesFamily(resource.data);
 
       allow update: if
-        // Admin: anything except re-keying the code or owner by hand.
-        (isAdmin() && !touched().hasAny(['code', 'createdAt']) && memberSyncIdsUnchanged())
-        // Coach: only their own families, and not the code or ownership.
-        || (isCoach()
-            && resource.data.coachId == request.auth.uid
-            && !touched().hasAny(['code', 'coachId', 'createdAt'])
+        // Admin: anything except re-keying the code or the coaches by hand.
+        // Coaches are assigned through the `setFamilyCoaches` function.
+        (isAdmin()
+            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt'])
+            && memberSyncIdsUnchanged())
+        // Coach: only the families they coach, and not the code or who else
+        // coaches them.
+        || (coachesFamily(resource.data)
+            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt'])
             && memberSyncIdsUnchanged())
         // Family: may only report that they are active.
         || (isFamily()

@@ -23,6 +23,7 @@ The project is created and hosted, but a few steps still need a human —
 | Sign in with         | 6-character code | email + password, or Google | email + password, or Google |
 | Log and edit foods   | ✅               | via "open as"               | via "open as"               |
 | Manage families      |                  | ✅ their own                | ✅ all                      |
+| Assign coaches to families |            |                             | ✅                          |
 | Set daily goals      |                  | ✅                          | ✅                          |
 | Manage coaches       |                  |                             | ✅                          |
 | Edit the color rules |                  |                             | ✅                          |
@@ -33,9 +34,17 @@ A family account holds exactly one parent and one child with **separate logs**.
 After entering the code, whoever is at the phone picks which of the two they
 are; either can see and edit the other's log, which is intentional.
 
+A family can belong to **several coaches at once**, or to none. Each of its
+coaches sees it in their own list and has the same rights over it. Only an
+admin chooses the coaches: tick them under **Families → Add family** or
+**Edit**. Ticking a different coach moves the family; ticking a second one
+shares it. A family a coach adds starts as that coach's own. A family with no
+coach shows a **No coach** badge and is visible to admins only.
+
 **"Open as"** lets an admin step into a coach's account, and either an admin or
-the owning coach into a family's, to see exactly what they see. A persistent
-amber banner makes the borrowed session obvious and offers one-click return.
+one of the family's coaches into a family's, to see exactly what they see. A
+persistent amber banner makes the borrowed session obvious and offers one-click
+return.
 
 ---
 
@@ -173,12 +182,23 @@ users/{uid}                               coaches and admins, with syncId
 codes/{CODE}          → { familyId }      never readable by any client
 syncIds/{syncId}      → { kind, … }       Sync ID → coach or member; server-only
 families/{familyId}
-  ├── code, coachId, label, active, lastActiveAt
+  ├── code, coachIds[], label, active, lastActiveAt
   ├── members.parent  { name, goals, syncId }
   ├── members.child   { name, goals, syncId }
   ├── entries/{id}                        one logged food, with its meal
   └── quickFoods/{id}                     frequently used foods
 ```
+
+`coachIds` holds the uid of every coach the family belongs to. Only the
+`setFamilyCoaches` function (admin only) and the functions that create a
+family or delete a coach write it.
+
+A family saved before it could have several coaches holds a single `coachId`
+string instead. Nothing needs migrating: the rules, the functions
+(`coachIdsOf`) and the client (`toFamily`, `subscribeFamilies`) read either
+shape, and the record is rewritten to `coachIds` the first time its coaches
+change. Each of those spots is marked `LEGACY coachId`, so they are easy to
+find and remove once no family holds a `coachId`.
 
 A "week" is the **rolling 7 days ending on the selected date**, matching the
 seven bars in the graph, per the spec.
@@ -237,8 +257,10 @@ client-writable document, so a client cannot promote itself.
 - Creating, deleting or re-keying accounts is denied in the rules outright and
   lives only in Cloud Functions, so the Auth record and Firestore document
   cannot drift apart.
-- A coach reaches only families whose `coachId` matches their uid; the rules
-  enforce this on both reads and writes.
+- A coach reaches only families that list their uid in `coachIds`; the rules
+  enforce this on both reads and writes. No client can write that list, not
+  even an admin's: it changes only through Cloud Functions, which check that
+  every uid is a real coach account.
 - A family may write only its own logs, and may only touch `lastActiveAt` on its
   own family document.
 - The USDA API key stays server-side in a Cloud Functions secret. A key in the
@@ -379,17 +401,22 @@ tilted 1280×720 frames and checks the WASM decoder reads each one.
 
 ## External platform (3C) integration
 
-Coaches and family members are created on the external platform first. Each
-carries a **Sync ID**, and the Sync ID is the only field that links a person
-across the two systems. Email and names are never used for matching.
+Family members are created on the external platform first. Each carries a
+**Sync ID**, and the Sync ID is the only field that links a person across the
+two systems. Email and names are never used for matching.
 
-- Every coach and every family member (parent and child separately) has one.
-  It is required when creating either, in the app or through the API.
-  Administrators may have one but do not need it.
+- Every family member (parent and child separately) has one. It is required
+  when creating a family.
+- Coaches and administrators are added by hand in the app, without a Sync ID.
+  The coach Sync ID field is hidden (`SHOW_STAFF_SYNC_IDS` in
+  `src/pages/admin/Coaches.tsx`) until 3C rosters coaches through the API.
+- A family can have several coaches, as on 3C. An admin ticks them when
+  rostering the family here, and can change them later from
+  **Families → Edit**.
 - Sync IDs are unique across coaches and members. The `syncIds` collection
   enforces this, and only Cloud Functions write to it.
-- Admins can link an older record, or correct a mistyped ID, from **Coaches →
-  Set Sync ID** or **Families → Edit**. Coaches can see their families' Sync
+- Admins can link an older record, or correct a mistyped ID, from
+  **Families → Edit**. Coaches can see their families' Sync
   IDs but cannot change them.
 - Deleting a coach or family frees their Sync IDs.
 
@@ -405,9 +432,16 @@ set to match: 400 bad input, 401 bad key, 404 unknown Sync ID, 409 conflict.
 |---|---|
 | `GET /api/data` | Daily totals for every family member that has a Sync ID |
 | `GET /api/data/{syncId}` | Daily totals for one family member |
+
+The auto-rostering routes below are **switched off** (they answer 404) and
+left out of openapi.yaml until 3C uses them. Turn them back on with
+`ROSTERING_API_ENABLED` in `functions/src/index.ts`.
+
+| Route (off) | Does |
+|---|---|
 | `POST /api/coaches` | Create a coach, or update the one with this Sync ID |
 | `POST /api/families` | Create a family, or update the one both Sync IDs belong to |
-| `DELETE /api/coaches/{syncId}` | Delete a coach; their families are kept, unassigned |
+| `DELETE /api/coaches/{syncId}` | Delete a coach; their families are kept, and any with no other coach become unassigned |
 | `DELETE /api/families/{syncId}` | Delete the **whole** family either member's Sync ID belongs to |
 
 The full contract is in [openapi.yaml](openapi.yaml) (OpenAPI 3.0). Paste it
@@ -440,11 +474,14 @@ unverified address. All of its existing sessions are signed out. The invite
 email then lets the real owner set their own password.
 
 `POST /api/families`:
-`{ "label", "coachSyncId"?, "active"?, "parent": { "syncId", "name", "goals"? }, "child": { … } }`.
+`{ "label", "coachSyncIds"?, "active"?, "parent": { "syncId", "name", "goals"? }, "child": { … } }`.
 If both Sync IDs are new, a family is created. If both already belong to the
 same family, as parent and child, that family is updated. Any other
 combination is a 409. The response includes `accessCode`, the code the
 family signs in with. Goals are changed only when they are sent.
+`coachSyncIds` is the full list of the family's coaches and replaces whoever
+was there; leave it out to keep them as they are. A single `coachSyncId` is
+still accepted.
 
 ```bash
 curl -H "X-API-Key: $KEY" https://traffic-light-food-tracker.web.app/api/data/1234abcd

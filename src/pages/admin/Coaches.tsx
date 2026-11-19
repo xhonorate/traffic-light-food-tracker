@@ -31,6 +31,11 @@ import {
   cx,
 } from "../../components/ui";
 
+/** Hidden until 3C rosters coaches through the API: nothing reads a coach's
+ *  Sync ID today, so asking for one is an extra manual step. Family member
+ *  Sync IDs are unaffected. */
+const SHOW_STAFF_SYNC_IDS = false;
+
 export default function Coaches() {
   const { user, impersonate, sendReset } = useAuth();
   const navigate = useNavigate();
@@ -58,7 +63,7 @@ export default function Coaches() {
   );
 
   const familiesFor = (uid: string) =>
-    families.filter((f) => f.coachId === uid).length;
+    families.filter((f) => f.coachIds.includes(uid)).length;
 
   return (
     <Layout nav={ADMIN_NAV} title="Coaches and administrators">
@@ -134,14 +139,14 @@ export default function Coaches() {
                       </span>
                       {u.role === "admin" && <Badge tone="brand">Admin</Badge>}
                       {u.disabled && <Badge tone="warn">Disabled</Badge>}
-                      {u.role === "coach" && !u.syncId && (
+                      {SHOW_STAFF_SYNC_IDS && u.role === "coach" && !u.syncId && (
                         <Badge tone="warn">Missing Sync ID</Badge>
                       )}
                       {isSelf && <Badge>You</Badge>}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                       {u.email}
-                      {u.syncId && (
+                      {SHOW_STAFF_SYNC_IDS && u.syncId && (
                         <>
                           {" · Sync ID "}
                           <span className="font-mono">{u.syncId}</span>
@@ -174,13 +179,15 @@ export default function Coaches() {
                         Open as coach
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setLinking(u)}
-                    >
-                      {u.syncId ? "Change Sync ID" : "Set Sync ID"}
-                    </Button>
+                    {SHOW_STAFF_SYNC_IDS && (
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setLinking(u)}
+                      >
+                        {u.syncId ? "Change Sync ID" : "Set Sync ID"}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       disabled={busy}
@@ -274,8 +281,9 @@ export default function Coaches() {
               <p className="mt-2 rounded-lg bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-100">
                 Their {familiesFor(deleting.uid)}{" "}
                 {pluralize(familiesFor(deleting.uid), "family", "families")}{" "}
-                will be kept and become unassigned. Reassign them to another
-                coach afterwards.
+                will be kept. Any with no other coach will show as{" "}
+                <strong>No coach</strong> on the Families page, where you can
+                give them a new one with <strong>Edit</strong>.
               </p>
             )}
           </>
@@ -318,11 +326,7 @@ function AddCoachModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Coaches come from the external platform, so they always carry a Sync ID.
-  const invalid =
-    !name.trim() ||
-    !/^\S+@\S+\.\S+$/.test(email.trim()) ||
-    (role === "coach" && !syncId.trim());
+  const invalid = !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim());
 
   return (
     <Modal
@@ -397,24 +401,21 @@ function AddCoachModal({
           />
         </Field>
 
-        <Field
-          label="Sync ID"
-          required={role === "coach"}
-          hint={
-            role === "coach"
-              ? "From the external platform. The only field used to link this person across systems."
-              : "Optional for administrators"
-          }
-        >
-          <Input
-            value={syncId}
-            onChange={(e) => setSyncIdValue(e.target.value)}
-            placeholder="e.g. 1234abcd"
-            autoComplete="off"
-            spellCheck={false}
-            className="font-mono"
-          />
-        </Field>
+        {SHOW_STAFF_SYNC_IDS && (
+          <Field
+            label="Sync ID"
+            hint="Optional. From the external platform. The only field used to link this person across systems."
+          >
+            <Input
+              value={syncId}
+              onChange={(e) => setSyncIdValue(e.target.value)}
+              placeholder="e.g. 1234abcd"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+            />
+          </Field>
+        )}
 
         <div>
           <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">

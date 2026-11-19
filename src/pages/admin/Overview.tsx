@@ -241,8 +241,8 @@ export default function Overview() {
               ) : (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                   {coaches.slice(0, 6).map((c) => {
-                    const owned = (families ?? []).filter(
-                      (f) => f.coachId === c.uid,
+                    const owned = (families ?? []).filter((f) =>
+                      f.coachIds.includes(c.uid),
                     ).length;
                     return (
                       <li
