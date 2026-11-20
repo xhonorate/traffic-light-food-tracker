@@ -88,6 +88,13 @@ export const createCoach = httpsCallable<
 
 export const deleteCoach = httpsCallable<{ uid: string }, { ok: true }>(functions, "deleteCoach");
 
+/** The invite (password setup) link itself, for an admin to send by hand.
+ *  Only for accounts that have never signed in. */
+export const createInviteLink = httpsCallable<
+  { uid: string },
+  { email: string; link: string }
+>(functions, "createInviteLink");
+
 /** Stamp a staff sign-in. Fire-and-forget: never block the UI on it. */
 export const recordLogin = httpsCallable<Record<string, never>, { ok: true }>(functions, "recordLogin");
 

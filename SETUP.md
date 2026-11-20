@@ -174,7 +174,7 @@ To take the site down again: `firebase hosting:disable`.
 | Food search returns "temporarily unavailable" [503] | Usually a corrupted secret. Check the exact bytes: `firebase functions:secrets:access USDA_API_KEY \| od -c` — a leading `357 273 277` is a UTF-8 BOM and makes the key invalid. Re-set it from a shell that does not add one (`printf '%s' 'KEY' \| firebase functions:secrets:set USDA_API_KEY`), then redeploy the functions. |
 | Food search returns nothing | Check `firebase functions:log --only searchFoods`. The key is stored in Secret Manager; rotate with `firebase functions:secrets:set USDA_API_KEY` then redeploy functions. |
 | "query requires an index" | Indexes still building. Check **Firestore → Indexes** for *Enabled*. |
-| Coach never receives the invite | Check spam, then **Authentication → Templates**. Use **Resend invite** on the Coaches screen. |
+| Coach never receives the invite | Check spam, then **Authentication → Templates**. Use **Resend invite** on the Coaches screen. University mail servers often quarantine Firebase's email before it reaches junk: use **Get invite link** (shown until the person first signs in) and email the link from your own address. It expires after 1 hour. |
 | Camera will not open for scanning | Cameras require HTTPS. The live URL is fine; `localhost` is exempt; a bare LAN IP is not. Typed barcode entry always works. |
 | CLI says "Invalid project id" | `.firebaserc` got reset to the placeholder. Run `firebase use traffic-light-food-tracker`. |
 

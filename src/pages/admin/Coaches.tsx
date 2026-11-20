@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import {
   createCoach,
+  createInviteLink,
   deleteCoach,
   setSyncId,
   subscribeFamilies,
@@ -45,6 +46,7 @@ export default function Coaches() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<UserDoc | null>(null);
   const [linking, setLinking] = useState<UserDoc | null>(null);
+  const [inviteLink, setInviteLink] = useState<{ account: UserDoc; link: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -205,6 +207,27 @@ export default function Coaches() {
                     >
                       Resend invite
                     </Button>
+                    {/* For when the email never arrives: the admin sends the
+                        link from their own address. Never-signed-in only. */}
+                    {!isSelf && !u.lastLoginAt && (
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const { data } = await createInviteLink({ uid: u.uid });
+                            setInviteLink({ account: u, link: data.link });
+                          } catch (e) {
+                            setError((e as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Get invite link
+                      </Button>
+                    )}
                     {!isSelf && (
                       <>
                         <Button
@@ -261,6 +284,14 @@ export default function Coaches() {
           account={linking}
           onClose={() => setLinking(null)}
           onDone={(msg) => setToast(msg)}
+        />
+      )}
+
+      {inviteLink && (
+        <InviteLinkModal
+          account={inviteLink.account}
+          link={inviteLink.link}
+          onClose={() => setInviteLink(null)}
         />
       )}
 
@@ -459,6 +490,88 @@ function AddCoachModal({
           No password is set here. They receive an email with a secure link to
           create their own.
         </Banner>
+      </div>
+    </Modal>
+  );
+}
+
+/** Show an invite link with a ready-to-send message, for an admin to email
+ *  from their own address when Firebase's email is being blocked. */
+function InviteLinkModal({
+  account,
+  link,
+  onClose,
+}: {
+  account: UserDoc;
+  link: string;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState<"link" | "message" | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const firstName = (account.name || "").trim().split(/\s+/)[0];
+  const access = account.role === "admin" ? "administrator" : "coach";
+  const message = [
+    firstName ? `Hi ${firstName},` : "Hi,",
+    "",
+    `You have been given ${access} access to Traffic Light Food Tracker. ` +
+      "Use this link to choose your password:",
+    "",
+    link,
+    "",
+    "The link works for one hour. If it has expired, reply and I will send a new one.",
+    "",
+    `After that, sign in at ${window.location.origin} with ${account.email}.`,
+  ].join("\n");
+
+  const copy = async (which: "link" | "message") => {
+    try {
+      await navigator.clipboard.writeText(which === "link" ? link : message);
+      setCopied(which);
+      setCopyFailed(false);
+    } catch {
+      // Clipboard can be blocked (permissions, older browsers): the text is
+      // in the boxes below to select by hand.
+      setCopyFailed(true);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Invite link for ${account.name || account.email}`}
+      footer={
+        <>
+          <Button onClick={() => copy("link")}>
+            {copied === "link" ? "Link copied" : "Copy link only"}
+          </Button>
+          <Button variant="primary" onClick={() => copy("message")}>
+            {copied === "message" ? "Message copied" : "Copy message"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Banner tone="warn">
+          Send this from your own email to <strong>{account.email}</strong>.
+          It expires in <strong>1 hour</strong> and lets whoever opens it set
+          this account's password, so send it to them only.
+        </Banner>
+        {copyFailed && (
+          <Banner tone="error">
+            Your browser blocked copying. Select the text below and copy it by hand.
+          </Banner>
+        )}
+        <Field label="Message">
+          <textarea
+            readOnly
+            value={message}
+            rows={11}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+        </Field>
       </div>
     </Modal>
   );

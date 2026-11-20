@@ -468,6 +468,45 @@ export const deleteCoach = onCall(async (req) => {
   return { ok: true as const };
 });
 
+/**
+ * Hand an admin the invite link instead of emailing it, for coaches whose
+ * mail server drops Firebase's email (university gateways quarantine it
+ * before it reaches junk). The admin sends the link from their own address,
+ * which those servers trust.
+ *
+ * It is a password-reset link, so it would let an admin choose another
+ * person's password. Only accounts that have never signed in qualify: those
+ * have no password of their own yet, so there is nothing to take over.
+ * `lastLoginAt` is set only by `recordLogin`, never by "open as" or by an
+ * admin (the rules forbid it), so it is a reliable "has used the account".
+ */
+export const createInviteLink = onCall(async (req) => {
+  const caller = requireRole(req, "admin");
+  const uid = str(req.data?.uid, "User id");
+
+  if (uid === caller.uid) {
+    throw new HttpsError("failed-precondition", "You cannot create an invite link for yourself.");
+  }
+  const snap = await db.doc(`users/${uid}`).get();
+  const profile = snap.data();
+  if (!snap.exists || (profile?.role !== "coach" && profile?.role !== "admin")) {
+    throw new HttpsError("not-found", "That account no longer exists.");
+  }
+  if (profile.lastLoginAt) {
+    throw new HttpsError(
+      "failed-precondition",
+      "This person has already signed in. They can use \"Forgot password\" on the sign-in page.",
+    );
+  }
+
+  const email = (await auth.getUser(uid)).email;
+  if (!email) throw new HttpsError("failed-precondition", "That account has no email address.");
+
+  const link = await auth.generatePasswordResetLink(email);
+  logger.info("Invite link created", { by: rootActor(caller), uid, email });
+  return { email, link };
+});
+
 /** Remove a coach or admin. Their families are kept: any other coaches stay
  *  on them, and a family left with none becomes unassigned. Shared by the
  *  admin screen and the external API. */

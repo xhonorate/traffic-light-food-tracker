@@ -91,8 +91,9 @@ service cloud.firestore {
       // Admins may toggle `disabled` and edit names. Anyone may stamp their
       // own lastLoginAt. Crucially `role` is never client-writable -- it is a
       // mirror of the custom claim, and changing it here would grant nothing
-      // but would badly mislead the UI.
-      allow update: if (isAdmin() && !touched().hasAny(['role', 'email', 'createdAt', 'syncId']))
+      // but would badly mislead the UI. Admins cannot clear someone else's
+      // lastLoginAt: createInviteLink relies on it to refuse accounts in use.
+      allow update: if (isAdmin() && !touched().hasAny(['role', 'email', 'createdAt', 'syncId', 'lastLoginAt']))
         || (signedIn() && request.auth.uid == uid && touched().hasOnly(['lastLoginAt']));
 
       // Creating and deleting accounts must go through Cloud Functions so the
