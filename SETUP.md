@@ -152,12 +152,30 @@ To work offline against the emulator suite, set `VITE_USE_EMULATORS=true` in
 
 ## Deploy commands
 
+Two environments, same code, separate databases and keys. `.firebaserc`
+aliases them as `prod` and `qa`.
+
+| | Prod | QA |
+|---|---|---|
+| Project | `traffic-light-food-tracker` | `traffic-light-food-tracker-qa` |
+| URL | <https://traffic-light-food-tracker.web.app> | <https://traffic-light-food-tracker-qa.web.app> |
+| Web config | `.env.local` | `.env.qa.local` (layered on top via `--mode qa`) |
+
 ```bash
-npm run deploy            # build + deploy everything
-npm run deploy:hosting    # site only
-npm run deploy:rules      # Firestore rules and indexes only
-npm run deploy:functions  # Cloud Functions only
+npm run deploy               # prod: build + deploy everything
+npm run deploy:hosting       # prod: site only
+npm run deploy:rules         # prod: Firestore rules and indexes only
+npm run deploy:functions     # prod: Cloud Functions only
+
+npm run deploy:qa            # QA: build + deploy everything
+npm run deploy:qa:hosting    # QA: site only
+npm run deploy:qa:rules      # QA: Firestore rules and indexes only
+npm run deploy:qa:functions  # QA: Cloud Functions only
 ```
+
+Every script names its project explicitly, so `firebase use` does not matter.
+Do not run a bare `firebase deploy --only hosting` after `build:qa`: `dist/`
+would still hold the QA config.
 
 To take the site down again: `firebase hosting:disable`.
 

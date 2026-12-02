@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "traffic-light-food-tracker"
+    "default": "traffic-light-food-tracker",
+    "prod": "traffic-light-food-tracker",
+    "qa": "traffic-light-food-tracker-qa"
   }
 }
