@@ -89,12 +89,15 @@ export function fdcCatsToTags(f: { foodCategory?: unknown; description?: unknown
   const desc = String(f.description || "").toLowerCase();
   const tags: FoodTag[] = [];
   let isBeverage = false;
-  if (cat.includes("vegetable")) tags.push("vegetables");
+  // Branded drink categories: "Soda", "Fruit & Vegetable Juice, Nectars & Fruit Drinks", "Sport Drinks".
+  // A product filed there is a drink whatever its name says ("Diet Dr Pepper" is not a pepper).
+  const drinkCat = /\b(soda|sodas|soft drinks?|drinks|nectars)\b/.test(cat);
+  if (cat.includes("vegetable") && !drinkCat) tags.push("vegetables");
   if (cat.includes("fruit")) {
     // "Pineapple, canned, juice pack" and "in 100% juice" name the liquid the fruit is
     // packed in; the product is canned fruit, not a glass of juice
     const packLiquid = /\b(juice pack|in (100% )?(fruit |natural |own )?juice|natural juice|own juice)\b/.test(desc);
-    if ((desc.includes("juice") || desc.includes("nectar")) && !packLiquid) { tags.push("beverages", "fruit-juices"); isBeverage = true; }
+    if ((drinkCat || desc.includes("juice") || desc.includes("nectar")) && !packLiquid) { tags.push("beverages", "fruit-juices"); isBeverage = true; }
     else tags.push("fruits");
     if (desc.includes("dried") || desc.includes("dehydrated")) tags.push("dried");
   }
@@ -105,10 +108,10 @@ export function fdcCatsToTags(f: { foodCategory?: unknown; description?: unknown
   if (cat.includes("cereal") && !cat.includes("cereal grains")) tags.push("breakfast-cereals");
   if (cat.includes("cereal grains") || cat.includes("pasta")) tags.push("cereals");
   if (cat.includes("nut and seed")) tags.push("nuts");
-  if (cat.includes("beverages") || cat.includes("alcoholic")) { tags.push("beverages"); isBeverage = true; }
+  if (cat.includes("beverages") || cat.includes("alcoholic") || drinkCat) { tags.push("beverages"); isBeverage = true; }
   // Club soda is carbonated water, so it must not read as a soda
   if (/\b(club soda|soda water|seltzer|sparkling water)\b/.test(desc)) { tags.push("beverages", "carbonated-waters"); isBeverage = true; }
-  else if (/\b(soda|sodas|cola|colas|soft drinks?|energy drinks?)\b/.test(desc)) { tags.push("beverages", "sodas"); isBeverage = true; }
+  else if (/\b(soda|sodas|cola|colas|soft drinks?|energy drinks?)\b/.test(desc) || /\b(soda|sodas|soft drinks?)\b/.test(cat)) { tags.push("beverages", "sodas"); isBeverage = true; }
   if ((cat.includes("dairy") || cat.includes("beverages")) && desc.includes("milk") && !cat.includes("sweets")) {
     tags.push("beverages", "milks"); isBeverage = true;
     if (/skim|nonfat|non-fat|fat.free/.test(desc)) tags.push("skimmed-milks");

@@ -27,9 +27,10 @@ export function sumKnown(values: (number | null | undefined)[]): number | null {
   return any ? total : null;
 }
 
-/** "1", "1.5", "0.25" -- servings render without trailing zeros. */
+/** "1", "1.5", "0.125" -- servings render without trailing zeros. Three
+ *  places, so an eighth of a serving shows as 0.125, not 0.13. */
 export function formatServings(v: number): string {
-  return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
 }
 
 export function pluralize(n: number, singular: string, plural?: string): string {

@@ -5,7 +5,8 @@
 import { rankFdcHits, scoreFdcHit } from "../functions/src/usda";
 
 /** A stand-in for the fields of a USDA search hit that ranking reads. */
-const hit = (description: string, dataType: string) => ({ description, dataType, fdcId: description });
+const hit = (description: string, dataType: string, foodCategory = "") =>
+  ({ description, dataType, foodCategory, fdcId: description });
 
 const failures: string[] = [];
 
@@ -53,13 +54,38 @@ order("cheddar cheese", [
 ]);
 
 // Plurals fold together: "apple" must find "Apples, raw", and a leading match
-// ("Apples, ...") beats an incidental one ("..., apple") within a data type.
+// ("Apples, ...") beats an incidental one ("..., apple"). A one-word search
+// wants the plain food, so the reference sets come before the packaged one.
 order("apple", [
-  hit("Apple", "Branded"),
   hit("Apples, gala, with skin, raw", "Foundation"),
   hit("Apples, raw, without skin", "SR Legacy"),
-  hit("Croissants, apple", "SR Legacy"),
   hit("Apple, raw", "Survey (FNDDS)"),
+  hit("Apple", "Branded"),
+  hit("Croissants, apple", "SR Legacy"),
+]);
+
+// Program feedback, December 2026: `orange` put a gelatin named "Orange" first.
+// Live USDA categories: produce first, the fruit before the pepper that is
+// merely orange, the gelatin after all of them.
+order("orange", [
+  hit("Oranges, raw, navels", "Foundation", "Fruits and Fruit Juices"),
+  hit("Oranges, raw, Florida", "SR Legacy", "Fruits and Fruit Juices"),
+  hit("Peppers, bell, orange, raw", "Foundation", "Vegetables and Vegetable Products"),
+  hit("Orange", "Branded", "Gelatin, Gels, Pectins & Desserts"),
+]);
+
+// `banana` put a banana nut butter first; a packaged banana filed as produce
+// still beats it.
+order("banana", [
+  hit("Bananas, ripe and slightly ripe, raw", "Foundation", "Fruits and Fruit Juices"),
+  hit("Banana", "Branded", "Pre-Packaged Fruit & Vegetables"),
+  hit("Banana", "Branded", "Nut & Seed Butters"),
+]);
+
+// A brand typed as one word still finds the box before the reference row.
+order("cheerios", [
+  hit("Cheerios", "Branded", "Cereal"),
+  hit("Cereals ready-to-eat, GENERAL MILLS, CHEERIOS", "SR Legacy", "Breakfast Cereals"),
 ]);
 
 // A partial match (one word of two) ranks below a full match, any data type.

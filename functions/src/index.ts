@@ -1067,6 +1067,13 @@ export const searchFoods = onCall({ secrets: [USDA_API_KEY] }, async (req) => {
     dataType: ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded"],
   });
 
+  // Foods an admin has hidden for the whole program (Admin > Rules > Hidden
+  // foods). Read alongside the USDA call, and filtered out before ranking so
+  // the family still gets a full page. A failed read hides nothing.
+  const hiddenIds = db.doc("config/hiddenFoods").get()
+    .then((snap) => new Set(Object.keys((snap.data()?.items ?? {}) as Record<string, unknown>)))
+    .catch(() => new Set<string>());
+
   // Collect candidates from up to two searches, keyed by fdcId so the two
   // never yield a duplicate row. `reached` distinguishes "USDA answered, with
   // nothing" from "USDA never answered".
@@ -1091,7 +1098,8 @@ export const searchFoods = onCall({ secrets: [USDA_API_KEY] }, async (req) => {
   // up a full page -- and always, for a single-word query.
   if (byId.size < FOOD_RESULT_LIMIT) collect(await search(query, 50));
 
-  const results = rankFdcHits([...byId.values()], query)
+  const hidden = await hiddenIds;
+  const results = rankFdcHits([...byId.values()].filter((f) => !hidden.has(String(f.fdcId))), query)
     .slice(0, FOOD_RESULT_LIMIT)
     .map((f, i) => {
       const facts = foodFromFDC(f);

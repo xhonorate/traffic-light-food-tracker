@@ -10,7 +10,7 @@ export function Logo({ className }: { className?: string }) {
     <span className={cx("inline-flex items-center gap-2", className)}>
       <svg viewBox="0 0 44 16" className="h-4 w-11" aria-hidden="true">
         <circle cx="8" cy="8" r="7" fill="var(--tl-green)" />
-        <path d="M22 1.5 29 14.5H15z" fill="var(--tl-yellow)" />
+        <path d="M22 1.9 28.6 14.2H15.4z" fill="var(--tl-yellow)" stroke="var(--tl-yellow-edge)" strokeWidth="1.2" strokeLinejoin="round" />
         <path d="M36 1.2 42.3 4.8v7.4L36 15.8 29.7 12.2V4.8z" fill="var(--tl-red)" />
       </svg>
       <span className="font-semibold tracking-tight">Food Tracker</span>

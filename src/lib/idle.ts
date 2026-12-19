@@ -8,7 +8,7 @@
  * the counter overnight would reopen straight into the family's log.
  */
 
-export const IDLE_LIMIT_MS = 10 * 60_000;
+export const IDLE_LIMIT_MS = 30 * 60_000;
 
 /** How long before sign-out the "Still there?" prompt appears. */
 export const IDLE_WARNING_MS = 60_000;

@@ -264,7 +264,7 @@ export default function FamilyDetail() {
         />
         <Stat label="Avg kcal/day" value={n0(avgKcal)} sub="on days logged" />
         <Stat
-          label="Red foods"
+          label="Red food servings"
           value={formatServings(stats.red)}
           sub={`last ${LOOKBACK_DAYS + 1} days`}
         />
@@ -326,6 +326,11 @@ export default function FamilyDetail() {
                       {e.kcal !== null && <> · {n0(e.kcal)} kcal</>}
                     </p>
                   </div>
+                  {e.editedAt && (
+                    <span className="shrink-0" title={`Changed by the family on ${new Date(e.editedAt).toLocaleString()}`}>
+                      <Badge>edited</Badge>
+                    </span>
+                  )}
                   {e.overridden && (
                     <Badge className="shrink-0">guide said {e.autoColor}</Badge>
                   )}
@@ -371,15 +376,15 @@ function GoalsEditor({
   const fields = [
     {
       key: "dailyGreen" as const,
-      label: "Green foods a day",
+      label: "Green food servings a day",
       hint: "At least this many",
-      unit: "foods",
+      unit: "servings",
     },
     {
       key: "dailyRed" as const,
-      label: "Red foods a day",
+      label: "Red food servings a day",
       hint: "At most this many",
-      unit: "foods",
+      unit: "servings",
     },
     {
       key: "dailyKcal" as const,

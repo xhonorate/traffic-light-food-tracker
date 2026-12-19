@@ -134,7 +134,7 @@ export default function Login() {
 
         {idleSignedOut && (
           <Banner tone="info" className="mb-3">
-            You were signed out after 10 minutes without activity. Sign in again to carry on.
+            You were signed out after 30 minutes without activity. Sign in again to carry on.
           </Banner>
         )}
 

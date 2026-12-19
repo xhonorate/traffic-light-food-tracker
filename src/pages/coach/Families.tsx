@@ -531,7 +531,7 @@ function GoalSummaryChips({ goals }: { goals: MemberGoals }) {
     {
       key: "kcal",
       node: (
-        <FireIcon className="size-3" style={{ color: "var(--tl-yellow)" }} />
+        <FireIcon className="size-3" style={{ color: "var(--tl-yellow-ink)" }} />
       ),
       value: goals.dailyKcal,
       title: `${formatKcalRange(goals)} calories a day`,

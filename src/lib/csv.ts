@@ -1,4 +1,5 @@
-import type { LogEntry, MemberId } from "./types";
+import { kcalRange } from "./goals";
+import { resolveGoals, type FamilyMember, type LogEntry, type MemberId } from "./types";
 
 /** RFC-4180 quoting: wrap in quotes when the value contains a delimiter,
  *  quote or newline, and double any embedded quotes. */
@@ -13,7 +14,8 @@ export function toCsv(headers: string[], rows: (string | number | null)[][]): st
   return "﻿" + [headers, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
-/** The per-day summary row required by the spec. */
+/** The per-day summary row required by the spec, plus the person's goals and
+ *  whether the day met them. */
 export interface DailySummaryRow {
   familyCode: string;
   memberId: MemberId;
@@ -22,11 +24,22 @@ export interface DailySummaryRow {
   red: number;
   yellow: number;
   green: number;
+  greenGoal: number;
+  redGoal: number;
+  kcalMin: number;
+  kcalMax: number;
 }
 
+/** The spec's seven columns come first, unchanged, so an import that reads
+ *  them by position still works; the goal columns follow. Goals are each
+ *  person's current goals: the app keeps no history of them. */
 export const DAILY_SUMMARY_HEADERS = [
   "Family code", "User type", "Date", "Kcal total", "#Red", "#Yellow", "#Green",
+  "Green goal (min)", "Red goal (max)", "Calorie goal min", "Calorie goal max",
+  "Green goal met", "Red goal met", "Calorie goal met",
 ];
+
+const yesNo = (b: boolean) => (b ? "yes" : "no");
 
 export function dailySummaryCsv(rows: DailySummaryRow[]): string {
   return toCsv(
@@ -39,6 +52,15 @@ export function dailySummaryCsv(rows: DailySummaryRow[]): string {
       r.red,
       r.yellow,
       r.green,
+      r.greenGoal,
+      r.redGoal,
+      r.kcalMin,
+      r.kcalMax,
+      // The same tests as the "Goals met" panel (lib/goals.ts). Every row is
+      // a day with something logged, so none is an empty day.
+      yesNo(r.green >= r.greenGoal),
+      yesNo(r.red <= r.redGoal),
+      yesNo(r.kcal !== null && r.kcal >= r.kcalMin && r.kcal <= r.kcalMax),
     ]),
   );
 }
@@ -50,14 +72,19 @@ export function dailySummaryCsv(rows: DailySummaryRow[]): string {
  */
 export function summarise(
   entries: LogEntry[],
-  familyCode: string,
+  family: { code: string; members?: Partial<Record<MemberId, FamilyMember>> },
 ): DailySummaryRow[] {
   const byKey = new Map<string, DailySummaryRow>();
   for (const e of entries) {
     const key = `${e.memberId}|${e.date}`;
     let row = byKey.get(key);
     if (!row) {
-      row = { familyCode, memberId: e.memberId, date: e.date, kcal: null, red: 0, yellow: 0, green: 0 };
+      const goals = resolveGoals(family.members?.[e.memberId], e.memberId);
+      const { min, max } = kcalRange(goals);
+      row = {
+        familyCode: family.code, memberId: e.memberId, date: e.date, kcal: null, red: 0, yellow: 0, green: 0,
+        greenGoal: goals.dailyGreen, redGoal: goals.dailyRed, kcalMin: min, kcalMax: max,
+      };
       byKey.set(key, row);
     }
     if (e.kcal !== null && e.kcal !== undefined) row.kcal = (row.kcal ?? 0) + e.kcal;
@@ -81,6 +108,11 @@ export function summarise(
 export const ENTRY_HEADERS = [
   "date", "time", "client", "food", "brand", "portion", "color", "auto_color",
   "overridden", "kcal", "fat_g", "sugars_g", "protein_g",
+  // Added after the original format, at the end so its columns keep their
+  // places. `meal` is the time of day (morning, midday, afternoon, evening,
+  // late), or the meal on entries logged before those existed; `custom` says
+  // whether the family typed the food in themselves.
+  "meal", "custom",
 ];
 
 /** Local wall-clock time, which is what the log actually means to a family. */
@@ -122,6 +154,8 @@ export function entriesCsv(
       cellNum(e.fat),
       cellNum(e.sugars),
       cellNum(e.protein),
+      e.meal ?? "",
+      e.source === "Custom entry" ? "yes" : "no",
     ]),
   );
 }

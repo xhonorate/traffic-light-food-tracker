@@ -195,13 +195,40 @@ export function Banner({
 // Modal
 // ---------------------------------------------------------------------------
 
+/**
+ * The part of the screen the keyboard leaves visible. iOS Safari does not
+ * shrink the page when the on-screen keyboard opens, so anything pinned to
+ * the bottom of the screen ends up behind it; `visualViewport` is the only
+ * honest measure of what is still showing.
+ */
+function useVisibleViewport(active: boolean) {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!active || !vv) { setBox(null); return; }
+    const update = () => setBox({ top: vv.offsetTop, height: vv.height });
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, [active]);
+  return box;
+}
+
 export function Modal({
-  open, onClose, title, children, footer, size = "md",
+  open, onClose, title, children, footer, size = "md", fullOnMobile = false,
 }: {
   open: boolean; onClose: () => void; title: ReactNode; children: ReactNode;
   footer?: ReactNode; size?: "sm" | "md" | "lg" | "xl";
+  /** On a phone, fill the screen from the top and stay above the keyboard,
+   *  rather than rising from the bottom. For sheets with text fields. */
+  fullOnMobile?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const visible = useVisibleViewport(open && fullOnMobile);
 
   // Callers pass inline closures, so onClose changes on every parent render.
   // Keeping it out of the effect's deps stops each of those renders from
@@ -228,7 +255,14 @@ export function Modal({
   const widths = { sm: "sm:max-w-sm", md: "sm:max-w-lg", lg: "sm:max-w-2xl", xl: "sm:max-w-5xl" };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+    <div
+      className={cx(
+        "fixed inset-0 z-50 flex justify-center sm:items-center",
+        fullOnMobile ? "items-stretch" : "items-end",
+      )}
+      // Pin to the visible area so the keyboard never covers the sheet.
+      style={visible ? { top: visible.top, height: visible.height, bottom: "auto" } : undefined}
+    >
       {/* No backdrop blur: a full-screen blur is recomputed on every repaint
           of the dialog (each keystroke, the caret, a spinning loader), which
           made typing in forms lag on slower phones and laptops. */}
@@ -239,8 +273,11 @@ export function Modal({
         aria-modal="true"
         tabIndex={-1}
         className={cx(
-          "relative flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none",
-          "sm:rounded-2xl dark:bg-slate-900", widths[size],
+          "relative flex w-full flex-col bg-white shadow-xl outline-none sm:max-h-[92vh] sm:rounded-2xl dark:bg-slate-900",
+          fullOnMobile
+            ? "h-full max-h-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-auto sm:pt-0 sm:pb-0"
+            : "max-h-[92vh] rounded-t-2xl",
+          widths[size],
         )}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">

@@ -56,6 +56,11 @@ check("fried", fdc("Chicken, broilers or fryers, breast, meat only, fried", "Pou
 check("stir-fried is not fried food", fdc("Beef, stir fried", "Beef Products"), [[], false]);
 check("water", fdc("Beverages, water, tap, drinking", "Beverages"), [["beverages", "waters"], true]);
 check("cooked with water is not water", fdc("Cereals, oats, cooked with water", "Breakfast Cereals"), [["breakfast-cereals"], false]);
+// Branded drink categories make a drink whatever the name says.
+check("USDA category Soda is a soda", fdc("Diet Dr Pepper", "Soda"), [["beverages", "sodas"], true]);
+check("juices and nectars category is fruit juice", fdc("Apple", "Fruit & Vegetable Juice, Nectars & Fruit Drinks"), [["beverages", "fruit-juices"], true]);
+check("sport drinks category is a drink", fdc("Lemon-Lime", "Sport Drinks"), [["beverages"], true]);
+check("packaged produce carries both tags", fdc("Watermelon", "Pre-Packaged Fruit & Vegetables"), [["fruits", "vegetables"], false]);
 
 // Open Food Facts products, by their real category tags (ancestors included).
 const off = (cats: string[]) => offCatsToTags(cats).sort();

@@ -92,7 +92,7 @@ export default function ExportPanel({
       // and Firestore is happier with a steady trickle than a burst.
       for (const f of inScope) {
         const entries = await fetchEntriesRange(f.id, fromDate, toDate);
-        summaryRows.push(...summarise(entries, f.code));
+        summaryRows.push(...summarise(entries, f));
         detailRows.push({ entries, family: f });
       }
 
@@ -285,8 +285,9 @@ export default function ExportPanel({
         <CardHeader title="Getting this into another system" />
         <div className="space-y-2 p-4 text-sm text-slate-600 dark:text-slate-400">
           <p>
-            The summary file uses exactly the columns the program specified, so
-            it can be imported without reshaping.
+            The summary file starts with exactly the columns the program
+            specified, so it can be imported without reshaping. Each person’s
+            current goals, and whether each day met them, follow at the end.
           </p>
           <p>
             For an automated feed rather than a manual download, the same data

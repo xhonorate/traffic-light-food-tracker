@@ -170,10 +170,29 @@ service cloud.firestore {
           && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && request.resource.data.name is string
           && request.resource.data.name.size() <= 300
-          // Optional: entries logged before meals existed have none.
-          && request.resource.data.get('meal', 'snack') in ['breakfast', 'lunch', 'dinner', 'snack'];
+          // Optional: entries logged before meals existed have none. The
+          // time-of-day buckets replaced the four meals; the old values stay
+          // accepted so a phone still running the previous version can log.
+          && request.resource.data.get('meal', 'snack') in [
+               'morning', 'midday', 'afternoon', 'evening', 'late',
+               'breakfast', 'lunch', 'dinner', 'snack'];
 
-        allow update, delete: if isFamily() && familyId == myFamilyId();
+        // An edit may change the amount (and the nutrition that scales with
+        // it), the time of day and the color -- never which food it was, who
+        // ate it, or the day. Same value checks as create.
+        allow update: if isFamily()
+          && familyId == myFamilyId()
+          && touched().hasOnly(['servings', 'kcal', 'fat', 'sat', 'sugars', 'added', 'protein',
+                                'meal', 'color', 'overridden', 'editedAt'])
+          && request.resource.data.color in ['green', 'yellow', 'red', 'none']
+          && request.resource.data.servings is number
+          && request.resource.data.servings > 0
+          && request.resource.data.servings <= 50
+          && request.resource.data.get('meal', 'snack') in [
+               'morning', 'midday', 'afternoon', 'evening', 'late',
+               'breakfast', 'lunch', 'dinner', 'snack'];
+
+        allow delete: if isFamily() && familyId == myFamilyId();
       }
 
       match /quickFoods/{quickId} {

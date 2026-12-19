@@ -7,6 +7,7 @@ import Coaches from "./Coaches";
 import Assignments from "./Assignments";
 import RulesEditor from "./RulesEditor";
 import Settings from "./Settings";
+import HiddenFoods from "./HiddenFoods";
 import Families from "../coach/Families";
 import FamilyDetail from "../coach/FamilyDetail";
 
@@ -25,6 +26,7 @@ export default function AdminApp() {
       <Route path="coaches" element={<Coaches />} />
       <Route path="assignments" element={<Assignments />} />
       <Route path="rules" element={<RulesEditor />} />
+      <Route path="foods" element={<HiddenFoods />} />
       <Route path="export" element={<AdminExport />} />
       <Route path="settings" element={<Settings />} />
       {/* Admins reuse the coach screens; the data layer widens their scope. */}

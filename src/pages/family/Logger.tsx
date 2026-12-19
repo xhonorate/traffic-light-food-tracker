@@ -4,9 +4,12 @@ import {
   addEntry,
   bumpQuickFood,
   deleteEntry,
+  lastColorFor,
+  setLastColor,
   subscribeAppConfig,
   subscribeEntries,
   subscribeQuickFoods,
+  updateEntry,
 } from "../../lib/data";
 import {
   formatDayLabel,
@@ -19,7 +22,10 @@ import {
 import { n0, formatServings, pluralize } from "../../lib/format";
 import {
   DEFAULT_APP_CONFIG,
+  LEGACY_MEALS,
   MEALS,
+  MEAL_LABEL,
+  mealAt,
   resolveGoals,
   type AppConfig,
   type LogEntry,
@@ -29,7 +35,6 @@ import {
 import { Layout } from "../../components/Layout";
 import {
   Banner,
-  Button,
   Card,
   CardHeader,
   EmptyState,
@@ -40,7 +45,6 @@ import {
 import {
   ColorMark,
   COLOR_ORDER,
-  COLOR_WORD,
 } from "../../components/TrafficLight";
 import { WeekChart } from "../../components/WeekChart";
 import GoalsPanel from "../../components/GoalsPanel";
@@ -48,6 +52,7 @@ import AddFoodSheet, {
   type AddFoodPayload,
 } from "../../components/AddFoodSheet";
 import WeekStrip from "../../components/WeekStrip";
+import EditEntrySheet from "../../components/EditEntrySheet";
 import { MEAL_STYLE } from "../../components/meals";
 import { Squares2X2Icon } from "@heroicons/react/24/outline";
 
@@ -60,6 +65,8 @@ export default function Logger() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   // Which meal button opened the add-food sheet; null while it is closed.
   const [addingTo, setAddingTo] = useState<Meal | null>(null);
+  // The logged food being edited; null while the edit sheet is closed.
+  const [editing, setEditing] = useState<LogEntry | null>(null);
   const [toast, setToast] = useState<{
     msg: string;
     tone: "success" | "info";
@@ -92,11 +99,13 @@ export default function Logger() {
     [entries, date],
   );
 
-  // The day's log grouped by meal, in meal order. Entries logged before meals
-  // existed have none and collect under "Other" at the end.
+  // The day's log grouped by time of day, in order. Entries from before the
+  // buckets keep their meal (Breakfast, Lunch...) after them, and entries
+  // from before meals existed collect under "Other" at the end.
   const mealGroups = useMemo(() => {
     const groups: { key: string; label: string; entries: LogEntry[] }[] = [
       ...MEALS.map((m) => ({ key: m.value, label: m.label, entries: [] as LogEntry[] })),
+      ...LEGACY_MEALS.map((m) => ({ key: m, label: MEAL_LABEL[m], entries: [] as LogEntry[] })),
       { key: "other", label: "Other", entries: [] },
     ];
     for (const e of dayEntries) {
@@ -149,7 +158,7 @@ export default function Logger() {
       overridden: p.overridden,
       reasons: p.reasons,
     });
-    void bumpQuickFood(family.id, member, p.original);
+    void bumpQuickFood(family.id, member, p.original, p.color);
 
     // Requirement 11.2: affirm a correct guess. Only a guess the guide had a
     // verdict on can be "correct".
@@ -239,29 +248,32 @@ export default function Logger() {
                 {formatServings(dayTotals[c])}
               </span>
             </div>
+            {/* The shape beside the number says which color; the mark's
+                label carries the color's name for screen readers. */}
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              {COLOR_WORD[c].toLowerCase()}
+              servings
             </div>
           </div>
         ))}
       </div>
 
-      {/* One add button per meal, in the space the single button used. Four
-          across fits a phone once the label sits under the icon; only very
-          narrow screens (under 360px) fall back to two rows. */}
+      {/* One add button per time of day. Five do not fit across a phone, so
+          they sit three over two there (a six-column grid, the bottom pair
+          half again as wide) and in one row from the small breakpoint. */}
       <div
         role="group"
-        aria-label="Add a food"
-        className="mb-4 grid grid-cols-2 gap-2 min-[360px]:grid-cols-4"
+        aria-label="Add a food eaten in the…"
+        className="mb-4 grid grid-cols-6 gap-2 sm:grid-cols-5"
       >
-        {MEALS.map((m) => (
+        {MEALS.map((m, i) => (
           <button
             key={m.value}
             onClick={() => setAddingTo(m.value)}
             disabled={isFuture(date)}
-            aria-label={`Add a food to ${m.label.toLowerCase()}`}
+            aria-label={`Add a food eaten in the ${m.label.toLowerCase()}, ${m.hours}`}
             className={cx(
-              "tap flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-sm transition",
+              "tap flex h-16 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-sm transition sm:col-span-1",
+              i < 3 ? "col-span-2" : "col-span-3",
               "hover:brightness-105 active:brightness-95 disabled:cursor-not-allowed disabled:opacity-50",
               MEAL_STYLE[m.value].fill,
             )}
@@ -278,6 +290,9 @@ export default function Logger() {
             </svg>
             <span className="max-w-full truncate text-[13px] leading-tight font-semibold sm:text-sm">
               {m.label}
+            </span>
+            <span className="max-w-full truncate text-[11px] leading-tight opacity-80">
+              {m.hours}
             </span>
           </button>
         ))}
@@ -338,15 +353,7 @@ export default function Logger() {
                   </h3>
                   <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                     {g.entries.map((e) => (
-                      <EntryRow
-                        key={e.id}
-                        entry={e}
-                        onDelete={() =>
-                          deleteEntry(family.id, e.id).catch((err) =>
-                            setError(err.message),
-                          )
-                        }
-                      />
+                      <EntryRow key={e.id} entry={e} onEdit={() => setEditing(e)} />
                     ))}
                   </ul>
                 </section>
@@ -369,12 +376,32 @@ export default function Logger() {
 
       <AddFoodSheet
         open={addingTo !== null}
-        meal={addingTo ?? "breakfast"}
+        meal={addingTo ?? mealAt(new Date())}
         onClose={() => setAddingTo(null)}
         rules={rules}
         quickFoods={quickFoods}
         foodGuideUrl={config.foodGuideUrl}
         onAdd={handleAdd}
+        lastColorFor={(f) => lastColorFor(family.id, member, f)}
+      />
+
+      <EditEntrySheet
+        entry={editing}
+        onClose={() => setEditing(null)}
+        foodGuideUrl={config.foodGuideUrl}
+        onSave={async (patch) => {
+          if (!editing) return;
+          await updateEntry(family.id, editing.id, patch);
+          if (patch.color !== editing.color) {
+            void setLastColor(family.id, member, editing, patch.color);
+          }
+          setToast({ msg: "Changes saved.", tone: "info" });
+        }}
+        onDelete={async () => {
+          if (!editing) return;
+          await deleteEntry(family.id, editing.id);
+          setToast({ msg: `${editing.name} removed.`, tone: "info" });
+        }}
       />
 
       {toast && (
@@ -388,68 +415,50 @@ export default function Logger() {
   );
 }
 
+/** One logged food. The whole row opens the edit sheet, where it can also
+ *  be deleted. */
 function EntryRow({
   entry,
-  onDelete,
+  onEdit,
 }: {
   entry: LogEntry;
-  onDelete: () => void;
+  onEdit: () => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
-
   return (
-    <li className="flex items-center gap-3 px-3 py-2.5">
-      <ColorMark color={entry.color} size={22} />
+    <li>
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`Edit ${entry.name}`}
+        className="tap flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60"
+      >
+        <ColorMark color={entry.color} size={22} />
 
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-          {entry.name}
-        </p>
-        <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-          {formatServings(entry.servings)} × {entry.servingLabel || "serving"}
-          {entry.kcal !== null && <> · {n0(entry.kcal)} kcal</>}
-          {" · "}
-          {formatTime(entry.createdAt)}
-        </p>
-        {entry.overridden && (
-          <p className="mt-1">
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              your choice · guide said {entry.autoColor}
-            </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+            {entry.name}
           </p>
-        )}
-      </div>
-
-      {confirming ? (
-        <div className="flex shrink-0 gap-1">
-          <Button size="sm" onClick={() => setConfirming(false)}>
-            Cancel
-          </Button>
-          <Button size="sm" variant="danger" onClick={onDelete}>
-            Delete
-          </Button>
+          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+            {formatServings(entry.servings)} × {entry.servingLabel || "serving"}
+            {entry.kcal !== null && <> · {n0(entry.kcal)} kcal</>}
+            {" · "}
+            {formatTime(entry.createdAt)}
+          </p>
+          {entry.overridden && (
+            <p className="mt-1">
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                your choice · guide said {entry.autoColor}
+              </span>
+            </p>
+          )}
         </div>
-      ) : (
-        <button
-          onClick={() => setConfirming(true)}
-          aria-label={`Remove ${entry.name}`}
-          className="tap shrink-0 rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950 dark:hover:text-rose-400"
-        >
-          <svg
-            viewBox="0 0 20 20"
-            className="size-4.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-          >
-            <path
-              d="M4 6h12M8 6V4.5h4V6M6.5 6l.6 9.5a1 1 0 0 0 1 .95h3.8a1 1 0 0 0 1-.95L13.5 6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+
+        <span aria-hidden="true" className="shrink-0 rounded-lg p-2 text-slate-400">
+          <svg viewBox="0 0 20 20" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="1.7">
+            <path d="M12.8 4.2 15.8 7.2M4 16l.6-3.2 9.3-9.3a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2l-9.3 9.3z" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-        </button>
-      )}
+        </span>
+      </button>
     </li>
   );
 }

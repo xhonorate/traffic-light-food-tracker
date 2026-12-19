@@ -10,7 +10,6 @@ import {
 import { classify } from "../lib/rules";
 import type { FoodGroup } from "../lib/foodGroups";
 import {
-  PORTION_OPTIONS,
   customFood,
   lookupBarcode,
   nutritionFor,
@@ -19,7 +18,7 @@ import {
   type CustomFoodInput,
   type FoodSearchResult,
 } from "../lib/foodApi";
-import { n0, n1, formatServings } from "../lib/format";
+import { n0, n1 } from "../lib/format";
 import {
   MEALS,
   type FoodFacts,
@@ -31,8 +30,9 @@ import {
   type TrafficColor,
 } from "../lib/types";
 import { Banner, Button, Field, Input, Modal, Spinner, cx } from "./ui";
-import { ColorMark, ColorPicker, ColorWordHelp } from "./TrafficLight";
+import { COLOR_INK_VAR, COLOR_WORD, ColorMark, ColorPicker, ColorWordHelp } from "./TrafficLight";
 import { MEAL_STYLE } from "./meals";
+import ServingsInput from "./ServingsInput";
 // The barcode decoding library is a few hundred KB and most sessions never
 // scan, so it is fetched only when the camera is actually opened.
 const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
@@ -57,10 +57,11 @@ export interface AddFoodPayload {
 }
 
 const FIND_TITLE: Record<Meal, string> = {
-  breakfast: "Add to breakfast",
-  lunch: "Add to lunch",
-  dinner: "Add to dinner",
-  snack: "Add a snack",
+  morning: "Add a morning food",
+  midday: "Add a midday food",
+  afternoon: "Add an afternoon food",
+  evening: "Add an evening food",
+  late: "Add a late-night food",
 };
 
 export default function AddFoodSheet({
@@ -71,22 +72,27 @@ export default function AddFoodSheet({
   quickFoods,
   foodGuideUrl,
   onAdd,
+  lastColorFor,
 }: {
   open: boolean;
-  /** The meal button that opened the sheet. The family can still change it
-   *  on the portion step if they tapped the wrong one. */
+  /** The time-of-day button that opened the sheet. The family can still
+   *  change it on the portion step if they tapped the wrong one. */
   meal: Meal;
   onClose: () => void;
   rules: RuleSet;
   quickFoods: QuickFood[];
   foodGuideUrl: string;
   onAdd: (payload: AddFoodPayload) => Promise<void>;
+  /** The color this person chose last time they logged the food, if any. */
+  lastColorFor?: (facts: FoodFacts) => Promise<EntryColor | null>;
 }) {
   const [step, setStep] = useState<Step>("find");
   const [meal, setMeal] = useState<Meal>(initialMeal);
   const [facts, setFacts] = useState<FoodFacts | null>(null);
   const [servings, setServings] = useState(1);
   const [guess, setGuess] = useState<TrafficColor | null>(null);
+  const [lastColor, setLastColor] = useState<EntryColor | null>(null);
+  const chosen = useRef<FoodFacts | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [saving, setSaving] = useState(false);
   const [resolving, setResolving] = useState(false);
@@ -98,6 +104,7 @@ export default function AddFoodSheet({
     setFacts(null);
     setServings(1);
     setGuess(null);
+    setLastColor(null);
     setChallenge(null);
     setSaving(false);
     setError(null);
@@ -119,10 +126,18 @@ export default function AddFoodSheet({
   const choose = async (f: FoodFacts, key?: string) => {
     setServings(1);
     setGuess(null);
+    setLastColor(null);
     setChallenge(null);
     setError(null);
     setFacts(f);
     setStep("detail");
+
+    // A hint only: the family still picks the color themselves. Ignore a
+    // late answer if they have moved on to another food.
+    chosen.current = f;
+    lastColorFor?.(f).then((c) => {
+      if (chosen.current === f) setLastColor(c);
+    });
 
     if (key && f.serv.kcal === null) {
       setResolving(true);
@@ -193,7 +208,7 @@ export default function AddFoodSheet({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={titles[step]} size="md">
+    <Modal open={open} onClose={onClose} title={titles[step]} size="md" fullOnMobile>
       {error && (
         <Banner tone="error" className="mb-3">
           {error}
@@ -273,6 +288,7 @@ export default function AddFoodSheet({
           meal={meal}
           setMeal={setMeal}
           guess={guess}
+          lastColor={lastColor}
           setGuess={(c) => {
             setGuess(c);
             setChallenge(null);
@@ -341,39 +357,46 @@ function FindStep({
     return () => clearTimeout(t);
   }, [query]);
 
+  // While a search is under way the results come straight under the box,
+  // and the other ways in move below them.
+  const typing = query.trim().length >= 2;
+  const actions = (
+    <div className="grid grid-cols-2 gap-2">
+      <Button size="lg" onClick={onScan}>
+        <svg
+          viewBox="0 0 20 20"
+          className="size-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        >
+          <path
+            d="M3 7V4.5a1 1 0 0 1 1-1h2.5M17 7V4.5a1 1 0 0 0-1-1h-2.5M3 13v2.5a1 1 0 0 0 1 1h2.5M17 13v2.5a1 1 0 0 1-1 1h-2.5"
+            strokeLinecap="round"
+          />
+          <path d="M6 7v6M8.5 7v6M11.5 7v6M14 7v6" strokeLinecap="round" />
+        </svg>
+        Scan barcode
+      </Button>
+      <Button size="lg" onClick={onCustom}>
+        <svg
+          viewBox="0 0 20 20"
+          className="size-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        >
+          <path d="M10 4.5v11M4.5 10h11" strokeLinecap="round" />
+        </svg>
+        Enter myself
+      </Button>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2">
-        <Button size="lg" onClick={onScan}>
-          <svg
-            viewBox="0 0 20 20"
-            className="size-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          >
-            <path
-              d="M3 7V4.5a1 1 0 0 1 1-1h2.5M17 7V4.5a1 1 0 0 0-1-1h-2.5M3 13v2.5a1 1 0 0 0 1 1h2.5M17 13v2.5a1 1 0 0 1-1 1h-2.5"
-              strokeLinecap="round"
-            />
-            <path d="M6 7v6M8.5 7v6M11.5 7v6M14 7v6" strokeLinecap="round" />
-          </svg>
-          Scan barcode
-        </Button>
-        <Button size="lg" onClick={onCustom}>
-          <svg
-            viewBox="0 0 20 20"
-            className="size-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          >
-            <path d="M10 4.5v11M4.5 10h11" strokeLinecap="round" />
-          </svg>
-          Enter myself
-        </Button>
-      </div>
-
+      {/* Search first: on a phone the keyboard covers the lower half of the
+          screen, so the box the family types in must sit at the top. */}
       <Field label="Search foods">
         <div className="relative">
           <Input
@@ -390,6 +413,8 @@ function FindStep({
           )}
         </div>
       </Field>
+
+      {!typing && actions}
 
       {searchError && <Banner tone="warn">{searchError}</Banner>}
 
@@ -428,6 +453,8 @@ function FindStep({
             .
           </p>
         )}
+
+      {typing && actions}
 
       {quickFoods.length > 0 && query.trim().length < 2 && (
         <div>
@@ -589,7 +616,7 @@ function CustomStep({
 /** The "Are you sure?" prompt. `combo` is the mixed-dish prompt: the guide has
  *  no verdict on the dish, only the rule that one serving of a red food in it
  *  makes the whole dish red (FRG p.8). */
-interface Challenge {
+export interface Challenge {
   auto: TrafficColor;
   reasons: string[];
   combo?: boolean;
@@ -604,6 +631,7 @@ function DetailStep({
   meal,
   setMeal,
   guess,
+  lastColor,
   setGuess,
   challenge,
   saving,
@@ -619,6 +647,7 @@ function DetailStep({
   meal: Meal;
   setMeal: (m: Meal) => void;
   guess: TrafficColor | null;
+  lastColor: EntryColor | null;
   setGuess: (c: TrafficColor) => void;
   challenge: Challenge | null;
   saving: boolean;
@@ -668,57 +697,9 @@ function DetailStep({
         </dl>
       </div>
 
-      <div>
-        <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
-          Meal
-        </span>
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          {MEALS.map((m) => (
-            <button
-              key={m.value}
-              onClick={() => setMeal(m.value)}
-              aria-pressed={meal === m.value}
-              className={cx(
-                "tap flex min-w-0 items-center justify-center gap-1.5 rounded-lg border px-1 py-2 text-sm font-medium transition",
-                meal === m.value
-                  ? cx("border-transparent font-semibold shadow-sm", MEAL_STYLE[m.value].fill)
-                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
-              )}
-            >
-              {meal === m.value ? (
-                <svg viewBox="0 0 20 20" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
-                  <path d="m4.5 10.5 3.5 3.5 7.5-8" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              ) : (
-                <span aria-hidden="true" className={cx("size-2 shrink-0 rounded-full", MEAL_STYLE[m.value].dot)} />
-              )}
-              <span className="truncate">{m.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <MealPicker meal={meal} setMeal={setMeal} />
 
-      <div>
-        <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
-          How many servings?
-        </span>
-        <div className="flex flex-wrap gap-1.5">
-          {PORTION_OPTIONS.map((p) => (
-            <button
-              key={p}
-              onClick={() => setServings(p)}
-              className={cx(
-                "tap min-w-12 rounded-lg border px-2.5 py-2 text-sm font-medium transition-colors",
-                servings === p
-                  ? "border-brand-600 bg-brand-600 text-white"
-                  : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
-              )}
-            >
-              {formatServings(p)}
-            </button>
-          ))}
-        </div>
-      </div>
+      <ServingsInput value={servings} onChange={setServings} disabled={saving} />
 
       {noColor ? (
         // Nothing to guess: the guide gives water, plain tea and coffee, and
@@ -737,77 +718,34 @@ function DetailStep({
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              What color do you think this is?
+              Choose a color for this food
             </span>
             <ColorWordHelp foodGuideUrl={foodGuideUrl} />
           </div>
+          {/* Last time's color is a reminder, never a pre-selection: choosing
+              the color each time is the point. */}
+          {lastColor && lastColor !== "none" && (
+            <p className="mb-2 flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+              Last time you chose
+              <span className="inline-flex items-center gap-1 font-semibold" style={{ color: COLOR_INK_VAR[lastColor] }}>
+                <ColorMark color={lastColor} size={13} />
+                {COLOR_WORD[lastColor]}
+              </span>
+            </p>
+          )}
           <ColorPicker value={guess} onChange={setGuess} disabled={saving} />
         </div>
       )}
 
       {/* The engine only speaks up after a guess has been made. */}
       {challenge && guess && (
-        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950">
-          <p className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-100">
-            <svg
-              viewBox="0 0 20 20"
-              className="size-5 shrink-0"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M10 2.5a1.2 1.2 0 0 1 1.05.62l6.3 11.25A1.2 1.2 0 0 1 16.3 16.2H3.7a1.2 1.2 0 0 1-1.05-1.83l6.3-11.25A1.2 1.2 0 0 1 10 2.5Zm0 4.3a.9.9 0 0 0-.9.98l.3 3.2a.6.6 0 0 0 1.2 0l.3-3.2a.9.9 0 0 0-.9-.98Zm0 5.9a.95.95 0 1 0 0 1.9.95.95 0 0 0 0-1.9Z" />
-            </svg>
-            Are you sure?
-          </p>
-          {challenge.combo ? (
-            <p className="mt-1.5 text-sm text-amber-900/90 dark:text-amber-100/90">
-              This is a mixed dish. If any part of it is a full serving of a red
-              food, like cheese, pepperoni, bacon or anything fried, the whole
-              dish counts as{" "}
-              <span className="inline-flex items-center gap-1 font-semibold">
-                <ColorMark color="red" size={13} />
-                red
-              </span>
-              .
-            </p>
-          ) : (
-            <>
-              <p className="mt-1.5 text-sm text-amber-900/90 dark:text-amber-100/90">
-                Our guide would call this one{" "}
-                <span className="inline-flex items-center gap-1 font-semibold">
-                  <ColorMark color={challenge.auto} size={13} />
-                  {challenge.auto}
-                </span>
-                :
-              </p>
-              <ul className="mt-1.5 space-y-0.5 text-sm text-amber-900/80 dark:text-amber-100/80">
-                {challenge.reasons.map((r, i) => (
-                  <li key={i}>• {r}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          <p className="mt-2.5 text-sm font-medium text-amber-900 dark:text-amber-100">
-            It is your call — what would you like to do?
-          </p>
-          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <Button
-              full
-              onClick={() => onSubmit(guess, true)}
-              disabled={saving}
-            >
-              Keep {guess}
-            </Button>
-            <Button
-              variant="primary"
-              full
-              onClick={() => onSubmit(challenge.auto, true)}
-              disabled={saving}
-            >
-              Change to {challenge.auto}
-            </Button>
-          </div>
-        </div>
+        <ColorCheck
+          challenge={challenge}
+          guess={guess}
+          saving={saving}
+          onKeep={() => onSubmit(guess, true)}
+          onChange={() => onSubmit(challenge.auto, true)}
+        />
       )}
 
       {!challenge && (
@@ -826,6 +764,138 @@ function DetailStep({
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Which time of day: the five buckets, the selected one filled in its shade. */
+export function MealPicker({
+  meal,
+  setMeal,
+  label = "When did you eat it?",
+}: {
+  meal: Meal | null;
+  setMeal: (m: Meal) => void;
+  label?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label}>
+      <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
+        {label}
+      </span>
+      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+        {MEALS.map((m) => (
+          <button
+            key={m.value}
+            type="button"
+            role="radio"
+            onClick={() => setMeal(m.value)}
+            aria-checked={meal === m.value}
+            className={cx(
+              "tap flex min-w-0 flex-col items-center justify-center rounded-lg border px-1 py-1.5 text-sm font-medium transition",
+              meal === m.value
+                ? cx("border-transparent font-semibold shadow-sm", MEAL_STYLE[m.value].fill)
+                : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
+            )}
+          >
+            <span className="flex max-w-full items-center gap-1.5">
+              {meal === m.value ? (
+                <svg viewBox="0 0 20 20" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
+                  <path d="m4.5 10.5 3.5 3.5 7.5-8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <span aria-hidden="true" className={cx("size-2 shrink-0 rounded-full", MEAL_STYLE[m.value].dot)} />
+              )}
+              <span className="truncate">{m.label}</span>
+            </span>
+            <span className={cx("text-[11px] font-normal", meal === m.value ? "opacity-80" : "text-slate-500 dark:text-slate-400")}>
+              {m.hours}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Are you sure?" -- shown when the family's color disagrees with the guide,
+ * or a mixed dish was given green or yellow. Their answer always stands.
+ */
+export function ColorCheck({
+  challenge,
+  guess,
+  saving,
+  onKeep,
+  onChange,
+}: {
+  challenge: Challenge;
+  guess: TrafficColor;
+  saving: boolean;
+  onKeep: () => void;
+  onChange: () => void;
+}) {
+  return (
+    <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950">
+      <p className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-100">
+        <svg
+          viewBox="0 0 20 20"
+          className="size-5 shrink-0"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M10 2.5a1.2 1.2 0 0 1 1.05.62l6.3 11.25A1.2 1.2 0 0 1 16.3 16.2H3.7a1.2 1.2 0 0 1-1.05-1.83l6.3-11.25A1.2 1.2 0 0 1 10 2.5Zm0 4.3a.9.9 0 0 0-.9.98l.3 3.2a.6.6 0 0 0 1.2 0l.3-3.2a.9.9 0 0 0-.9-.98Zm0 5.9a.95.95 0 1 0 0 1.9.95.95 0 0 0 0-1.9Z" />
+        </svg>
+        Are you sure?
+      </p>
+      {challenge.combo ? (
+        <p className="mt-1.5 text-sm text-amber-900/90 dark:text-amber-100/90">
+          This is a mixed dish. If any part of it is a full serving of a red
+          food, like cheese, pepperoni, bacon or anything fried, the whole
+          dish counts as{" "}
+          <span className="inline-flex items-center gap-1 font-semibold">
+            <ColorMark color="red" size={13} />
+            red
+          </span>
+          .
+        </p>
+      ) : (
+        <>
+          <p className="mt-1.5 text-sm text-amber-900/90 dark:text-amber-100/90">
+            Our guide would call this one{" "}
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <ColorMark color={challenge.auto} size={13} />
+              {challenge.auto}
+            </span>
+            :
+          </p>
+          <ul className="mt-1.5 space-y-0.5 text-sm text-amber-900/80 dark:text-amber-100/80">
+            {challenge.reasons.map((r, i) => (
+              <li key={i}>• {r}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="mt-2.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+        It is your call — what would you like to do?
+      </p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <Button
+          full
+          onClick={onKeep}
+          disabled={saving}
+        >
+          Keep {guess}
+        </Button>
+        <Button
+          variant="primary"
+          full
+          onClick={onChange}
+          disabled={saving}
+        >
+          Change to {challenge.auto}
+        </Button>
+      </div>
     </div>
   );
 }

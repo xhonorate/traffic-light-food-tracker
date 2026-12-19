@@ -25,7 +25,7 @@ export interface DayGoalResult {
 
 export interface GoalSummary {
   key: GoalKey;
-  /** Short label, e.g. "Red foods". */
+  /** Short label, e.g. "Red food servings". */
   label: string;
   /** How the target reads, e.g. "2 or fewer a day". */
   target: string;
@@ -90,8 +90,8 @@ export function summariseGoals(
 ): GoalSummary[] {
   const evaluated = evaluateDays(days, entries, goals);
   const spec: { key: GoalKey; label: string; target: string }[] = [
-    { key: "green", label: "Green foods", target: `${goals.dailyGreen} or more a day` },
-    { key: "red", label: "Red foods", target: `${goals.dailyRed} or fewer a day` },
+    { key: "green", label: "Green food servings", target: `${goals.dailyGreen} or more a day` },
+    { key: "red", label: "Red food servings", target: `${goals.dailyRed} or fewer a day` },
     { key: "kcal", label: "Calories", target: `${formatKcalRange(goals)} a day` },
   ];
   return spec.map((s) => ({

@@ -139,7 +139,7 @@ export default function RuleTester({
                 {verdict.color ? (
                   <>
                     <ColorMark color={verdict.color} size={20} />
-                    <span style={{ color: `var(--tl-${verdict.color})` }}>{COLOR_WORD[verdict.color]}</span>
+                    <span style={{ color: verdict.color === "yellow" ? "var(--tl-yellow-ink)" : `var(--tl-${verdict.color})` }}>{COLOR_WORD[verdict.color]}</span>
                   </>
                 ) : (
                   <span className="text-slate-700 dark:text-slate-200">None: the family's choice stands</span>

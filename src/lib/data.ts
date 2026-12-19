@@ -1,12 +1,12 @@
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy,
+  addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, onSnapshot, orderBy,
   query, setDoc, updateDoc, where, limit as qLimit, type DocumentSnapshot,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "./firebase";
 import type {
-  AppConfig, FamilyDoc, FoodFacts, LogEntry, MemberGoals, MemberId, QuickFood,
-  RuleSet, UserDoc,
+  AppConfig, EntryColor, FamilyDoc, FoodFacts, HiddenFood, LogEntry, MemberGoals, MemberId,
+  QuickFood, RuleSet, UserDoc,
 } from "./types";
 import { DEFAULT_APP_CONFIG } from "./types";
 import { DEFAULT_RULE_SET, normaliseRuleSet } from "./defaultRules";
@@ -37,6 +37,33 @@ export async function saveRules(rules: RuleSet, uid: string): Promise<void> {
 
 export async function resetRules(uid: string): Promise<void> {
   await saveRules(DEFAULT_RULE_SET, uid);
+}
+
+// ---------------------------------------------------------------------------
+// Hidden foods: USDA results an admin has removed from search for everyone.
+// The searchFoods function reads the same document and filters them out.
+// ---------------------------------------------------------------------------
+
+const HIDDEN_DOC = doc(db, "config", "hiddenFoods");
+
+/** Hidden foods keyed by USDA fdcId. */
+export function subscribeHiddenFoods(
+  cb: (items: Record<string, HiddenFood>) => void, onError?: (e: Error) => void,
+) {
+  return onSnapshot(
+    HIDDEN_DOC,
+    (snap) => cb(((snap.data()?.items ?? {}) as Record<string, HiddenFood>)),
+    (e) => onError?.(e),
+  );
+}
+
+export async function hideFood(fdcId: string, food: { name: string; brand: string }, uid: string): Promise<void> {
+  const item: HiddenFood = { name: food.name, brand: food.brand, hiddenAt: Date.now(), hiddenBy: uid };
+  await setDoc(HIDDEN_DOC, { items: { [fdcId]: item } }, { merge: true });
+}
+
+export async function unhideFood(fdcId: string): Promise<void> {
+  await updateDoc(HIDDEN_DOC, { [`items.${fdcId}`]: deleteField() });
 }
 
 // ---------------------------------------------------------------------------
@@ -340,14 +367,15 @@ export function subscribeQuickFoods(
 }
 
 /** A stable id per food so repeat logs increment one counter. */
-function quickId(facts: FoodFacts): string {
+export function quickId(facts: Pick<FoodFacts, "name" | "brand" | "code">): string {
   const raw = `${facts.name}|${facts.brand}|${facts.code}`.toLowerCase();
   return raw.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120) || "food";
 }
 
-/** Record that a food was logged, so it can surface as a quick-add. */
+/** Record that a food was logged, so it can surface as a quick-add, along
+ *  with the color this person chose for it. */
 export async function bumpQuickFood(
-  familyId: string, memberId: MemberId, facts: FoodFacts,
+  familyId: string, memberId: MemberId, facts: FoodFacts, color: EntryColor,
 ): Promise<void> {
   const id = quickId(facts);
   const ref = doc(db, "families", familyId, "quickFoods", id);
@@ -357,15 +385,44 @@ export async function bumpQuickFood(
       await updateDoc(ref, {
         useCount: ((snap.data() as QuickFood).useCount ?? 0) + 1,
         lastUsedAt: Date.now(),
+        [`lastColor.${memberId}`]: color,
       });
     } else {
       await setDoc(ref, {
         memberId, name: facts.name, brand: facts.brand,
         useCount: 1, lastUsedAt: Date.now(), facts,
+        lastColor: { [memberId]: color },
       });
     }
   } catch {
     // Quick-add is a convenience; never fail a log over it.
+  }
+}
+
+/** The color this person last chose for a food, if they have logged it
+ *  before. Any food, not only the dozen shown as quick-adds. */
+export async function lastColorFor(
+  familyId: string, memberId: MemberId, facts: Pick<FoodFacts, "name" | "brand" | "code">,
+): Promise<EntryColor | null> {
+  try {
+    const snap = await getDoc(doc(db, "families", familyId, "quickFoods", quickId(facts)));
+    return (snap.data() as QuickFood | undefined)?.lastColor?.[memberId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** After an edit changes a logged food's color, remember the new one. Only
+ *  touches a quick-add that already exists. */
+export async function setLastColor(
+  familyId: string, memberId: MemberId, facts: Pick<FoodFacts, "name" | "brand" | "code">, color: EntryColor,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, "families", familyId, "quickFoods", quickId(facts)), {
+      [`lastColor.${memberId}`]: color,
+    });
+  } catch {
+    // No quick-add for this food, or offline: nothing to remember it on.
   }
 }
 

@@ -41,13 +41,29 @@
    place these appear also carries a shape (circle / triangle / hexagon) and
    the written word. color is never the sole channel anywhere in this app --
    see <ColorMark> in components/TrafficLight.tsx.
+
+   December 2026: the program found #d97706 read as orange, so yellow is now
+   a true yellow, #e5ac07 (the lightest that stays inside the validator's
+   light-mode lightness band; #eab308 is just outside it). Re-validated:
+
+     light  #047857 / #e5ac07 / #be123c   CVD separation 23.5, up from 11.0;
+                                          contrast vs white 2.05:1 (WARN)
+     dark   #059669 / #e5ac07 / #e11d48   CVD 15.2, contrast passes; yellow
+                                          sits above the dark lightness band
+
+   The WARN is relieved the way the validator asks: every yellow mark has a
+   dark-gold edge (--tl-yellow-edge), every place carries the word, and the
+   charts have a table view. Text, borders and small glyphs never use the
+   fill; they use --tl-yellow-ink, 4.9:1 on white.
    --------------------------------------------------------------------------- */
 :root {
   --tl-green: #047857;
-  --tl-yellow: #d97706;
+  --tl-yellow: #e5ac07;
+  --tl-yellow-ink: #a16207;
+  --tl-yellow-edge: #a16207;
   --tl-red: #be123c;
   --tl-green-soft: #ecfdf5;
-  --tl-yellow-soft: #fffbeb;
+  --tl-yellow-soft: #fefce8;
   --tl-red-soft: #fff1f2;
   /* "No color" is deliberately not a hue: a neutral grey with a hollow mark. */
   --tl-none: #64748b;
@@ -57,10 +73,12 @@
 
 .dark {
   --tl-green: #059669;
-  --tl-yellow: #d97706;
+  --tl-yellow: #e5ac07;
+  --tl-yellow-ink: #e5ac07;
+  --tl-yellow-edge: #a16207;
   --tl-red: #e11d48;
   --tl-green-soft: #022c22;
-  --tl-yellow-soft: #2a1a05;
+  --tl-yellow-soft: #2a2306;
   --tl-red-soft: #2b0a15;
   --tl-none: #94a3b8;
   --tl-none-soft: #1e293b;

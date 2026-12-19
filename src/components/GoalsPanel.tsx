@@ -26,7 +26,7 @@ import { cx } from "./ui";
  *  introducing a fourth set of greens and reds. */
 const CELL = {
   met: { bg: "var(--tl-green)", border: "var(--tl-green)" },
-  near: { bg: "var(--tl-yellow)", border: "var(--tl-yellow)" },
+  near: { bg: "var(--tl-yellow)", border: "var(--tl-yellow-edge)" },
   far: { bg: "var(--tl-red)", border: "var(--tl-red)" },
 } as const;
 
@@ -37,7 +37,7 @@ function GoalIcon({ goalKey, size = 14 }: { goalKey: GoalKey; size?: number }) {
   if (goalKey === "red") return <ColorMark color="red" size={size} />;
   return (
     <FireIcon
-      style={{ width: size, height: size, color: "var(--tl-yellow)" }}
+      style={{ width: size, height: size, color: "var(--tl-yellow-ink)" }}
       aria-hidden="true"
     />
   );
@@ -53,8 +53,9 @@ function CellGlyph({ state }: { state: CellState }) {
     );
   }
   if (state === "near") {
+    // Dark on the light yellow cell; white would not show.
     return (
-      <svg viewBox="0 0 14 14" className="size-3.5 text-white" aria-hidden="true">
+      <svg viewBox="0 0 14 14" className="size-3.5 text-yellow-950" aria-hidden="true">
         <path d="M3.5 7h7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
       </svg>
     );

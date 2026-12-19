@@ -42,7 +42,7 @@ interface FamilyStat {
 function GoalIcon({ goalKey, size = 14 }: { goalKey: GoalKey; size?: number }) {
   if (goalKey === "green") return <ColorMark color="green" size={size} />;
   if (goalKey === "red") return <ColorMark color="red" size={size} />;
-  return <FireIcon style={{ width: size, height: size, color: "var(--tl-yellow)" }} aria-hidden="true" />;
+  return <FireIcon style={{ width: size, height: size, color: "var(--tl-yellow-ink)" }} aria-hidden="true" />;
 }
 
 /** Small bar chart of a goal's weekly attainment. Values are percentages, so
@@ -130,8 +130,8 @@ export default function CoachOverview() {
     if (!families || !entriesByFamily) return empty;
 
     const keys: { key: GoalKey; label: string }[] = [
-      { key: "green", label: "Green foods" },
-      { key: "red", label: "Red foods" },
+      { key: "green", label: "Green food servings" },
+      { key: "red", label: "Red food servings" },
       { key: "kcal", label: "Calories" },
     ];
 

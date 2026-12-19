@@ -208,18 +208,42 @@ export function resolveGoals(member: FamilyMember | undefined, memberId: MemberI
   return goals;
 }
 
-export type Meal = "breakfast" | "lunch" | "dinner" | "snack";
+/**
+ * When in the day a food was eaten: one of five time-of-day buckets. These
+ * replaced the four meals (December 2026) so the log records roughly when
+ * food was eaten rather than which meal button was tapped. The field is still
+ * called `meal` on stored entries.
+ */
+export type Meal = "morning" | "midday" | "afternoon" | "evening" | "late";
 
-export const MEALS: { value: Meal; label: string }[] = [
-  { value: "breakfast", label: "Breakfast" },
-  { value: "lunch", label: "Lunch" },
-  { value: "dinner", label: "Dinner" },
-  { value: "snack", label: "Snack" },
+/** The meals entries were filed under before the buckets. Still readable on
+ *  old entries; never written by this version. */
+export type LegacyMeal = "breakfast" | "lunch" | "dinner" | "snack";
+
+export const MEALS: { value: Meal; label: string; hours: string }[] = [
+  { value: "morning", label: "Morning", hours: "5–11 am" },
+  { value: "midday", label: "Midday", hours: "11 am–2 pm" },
+  { value: "afternoon", label: "Afternoon", hours: "2–5 pm" },
+  { value: "evening", label: "Evening", hours: "5–9 pm" },
+  { value: "late", label: "Late", hours: "after 9 pm" },
 ];
 
-export const MEAL_LABEL: Record<Meal, string> = {
+export const LEGACY_MEALS: LegacyMeal[] = ["breakfast", "lunch", "dinner", "snack"];
+
+export const MEAL_LABEL: Record<Meal | LegacyMeal, string> = {
+  morning: "Morning", midday: "Midday", afternoon: "Afternoon", evening: "Evening", late: "Late",
   breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack",
 };
+
+/** The bucket a clock time falls in, for a sensible default. */
+export function mealAt(date: Date): Meal {
+  const h = date.getHours();
+  if (h >= 5 && h < 11) return "morning";
+  if (h >= 11 && h < 14) return "midday";
+  if (h >= 14 && h < 17) return "afternoon";
+  if (h >= 17 && h < 21) return "evening";
+  return "late";
+}
 
 export interface FamilyDoc {
   id: string;
@@ -242,9 +266,9 @@ export interface LogEntry {
   memberId: MemberId;
   /** Local calendar day, `YYYY-MM-DD`. */
   date: string;
-  /** Which meal it was logged under. Absent on entries logged before meals
-   *  existed. */
-  meal?: Meal;
+  /** The time-of-day bucket it was logged under, or on older entries the
+   *  meal. Absent on entries logged before meals existed. */
+  meal?: Meal | LegacyMeal;
   createdAt: number;
   name: string;
   brand: string;
@@ -273,6 +297,9 @@ export interface LogEntry {
    *  confirmed their own choice anyway. */
   overridden: boolean;
   reasons: string[];
+  /** When the family last changed this entry after logging it. Absent if
+   *  never edited. */
+  editedAt?: number;
 }
 
 export interface QuickFood {
@@ -283,4 +310,17 @@ export interface QuickFood {
   useCount: number;
   lastUsedAt: number;
   facts: FoodFacts;
+  /** The color each person last chose for this food. Shown as a hint, never
+   *  pre-selected: choosing the color is the exercise. The list is shared by
+   *  the family, so it is kept per person. */
+  lastColor?: Partial<Record<MemberId, EntryColor>>;
+}
+
+/** A USDA food an admin has hidden from search for the whole program. Keyed
+ *  by USDA fdcId in `config/hiddenFoods.items`. */
+export interface HiddenFood {
+  name: string;
+  brand: string;
+  hiddenAt: number;
+  hiddenBy: string;
 }

@@ -167,7 +167,10 @@ export function detectGroup(f: GroupInput): DetectedGroup {
              "kool aid", "punch", "sweet tea", "gatorade", "powerade", "red bull", "monster", "propel", "vitaminwater", "vitamin water",
              "crystal light", "mio", "sparkling ice", "enhanced water", "water enhancer",
              "slim fast", "slimfast", "instant breakfast", "protein shake", "meal replacement", "muscle milk", "premier protein",
-             "thirst quencher") ||
+             "thirst quencher",
+             // soda brands, so a typed-in "Diet Coke" or a USDA "Dr Pepper" is a soda, not a pepper
+             "coke", "pepsi", "dr pepper", "sprite", "fanta", "mountain dew", "7up", "7 up", "root beer", "ginger ale",
+             "zevia", "olipop", "poppi", "canada dry", "schweppes") ||
         // a sweetened fruit drink, but vegetable juice cocktail is vegetable juice (p.16-17)
         (word("juice cocktail", "juice drink", "fruit drink", "juice beverage") && !word("vegetable", "tomato", "v8")))) ||
       (bev && (word("diet", "zero", "sugar free", "shake", "ensure", "boost") || f.sweetened)))
@@ -378,7 +381,13 @@ export function detectGroup(f: GroupInput): DetectedGroup {
     return R("protein", "Eggs, beans and meat substitutes are judged at 1/2 cup, 1 egg or 1 patty in the FRG");
   // 14. vegetables (1/2 cup; raw leafy greens are light, about 35 g)
   //     "basmati rice with bell peppers" and "vegetable macaroni" are grains, not vegetables
-  if (!grainy && (cat("vegetables") ||
+  //     USDA files many packaged fruits under one shared category, "Pre-Packaged Fruit & Vegetables", so a
+  //     food labelled both ways is the fruit its name says ("Watermelon", "Strawberries"), unless the name
+  //     also names a vegetable; "salad" does not count, or "fruit salad" would turn green
+  const mixedProduce = (cat("vegetables") || cword("vegetable")) && (cat("fruits", "fruit") || cword("fruit"));
+  const fruitInMixed = mixedProduce && hasWord(w, ...FDC_FRUIT_WORDS) &&
+                       !hasWord(w, ...FDC_VEG_WORDS.filter((v) => v !== "salad"));
+  if (!grainy && !fruitInMixed && (cat("vegetables") ||
       cword("vegetable") || (word(...FDC_VEG_WORDS) && !fruitWord))) {
     if (bev) return R("veg", "Vegetables: the only group that can be green", 240);
     if (word(...LEAFY_WORDS)) return R("veg", "Vegetables: the only group that can be green (raw leafy greens weigh about 35 g per 1/2 cup)", 35);

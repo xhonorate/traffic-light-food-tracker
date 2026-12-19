@@ -6,7 +6,7 @@
  * tested directly against live API responses -- see scripts/usda-check.ts.
  */
 
-import { fdcCatsToTags, offCatsToTags } from "./foodTags";
+import { FDC_FRUIT_WORDS, FDC_VEG_WORDS, fdcCatsToTags, offCatsToTags } from "./foodTags";
 
 export interface Nutrients {
   kcal: number | null; fat: number | null; sat: number | null;
@@ -292,6 +292,20 @@ export function foodFromOFF(p: Record<string, any>): FoodFacts {
  *
  * Keys 1-3 are stemmed (see `stem`) so `apple` finds "Apples, raw"; the exact
  * forms come back in as keys 5-6 to break the ties stemming introduces.
+ *
+ * A one-word search is different. Families type `orange` or `banana` for the
+ * plain food, and a packaged product named just "Orange" (a gelatin) or
+ * "Banana" (a nut butter) ties on keys 1-3 and then won on the brand
+ * preference. So for one word the keys after 3 become:
+ *
+ *   4. produce     -- the query is a fruit or vegetable and USDA files the hit
+ *                     as produce; the gelatin is filed under desserts
+ *   5. leads       -- the description starts with the query
+ *   6. plainRank   -- Foundation, then SR Legacy, then Survey, then branded
+ *   7. density
+ *
+ * Brand searches still find the box: "Cheerios" leads with the word, the
+ * reference row ("Cereals ready-to-eat, ... CHEERIOS") does not.
  */
 
 /** Branded ahead of Foundation ahead of the two generic reference sets. */
@@ -300,6 +314,14 @@ const DATA_TYPE_RANK: Record<string, number> = {
   "Foundation": 2,
   "SR Legacy": 1,
   "Survey (FNDDS)": 0,
+};
+
+/** For a one-word search: the plain food first, packaged products last. */
+const PLAIN_RANK: Record<string, number> = {
+  "Foundation": 3,
+  "SR Legacy": 2,
+  "Survey (FNDDS)": 1,
+  "Branded": 0,
 };
 
 /**
@@ -313,6 +335,18 @@ function stem(w: string): string {
   if (w.length > 4 && w.endsWith("oes")) return w.slice(0, -2);       // potatoes -> potato
   if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1); // apples -> apple
   return w;
+}
+
+/** Fruit and vegetable words, stemmed, from the same lists that tag produce. */
+const PRODUCE_WORDS = new Set([...FDC_FRUIT_WORDS, ...FDC_VEG_WORDS].map(stem));
+
+/** USDA files the hit as fruit or vegetables ("Fruits and Fruit Juices",
+ *  "Pre-Packaged Fruit & Vegetables", FNDDS's "Bananas"), not as a drink
+ *  ("... Nectars & Fruit Drinks") or anything else ("Gelatin, Gels, ..."). */
+function produceCategory(f: Record<string, any>): boolean {
+  const cat = String(f.foodCategory ?? "").toLowerCase();
+  if (/nectar|drink/.test(cat)) return false;
+  return tokenize(cat).some((w) => PRODUCE_WORDS.has(stem(w)));
 }
 
 /** Lower-cased word tokens, punctuation dropped. */
@@ -364,6 +398,11 @@ export interface HitScore {
   exactAll: boolean;
   leads: boolean;
   density: number;
+  /** One distinct query word: the one-word keys apply. */
+  single: boolean;
+  /** One-word produce query, and USDA files the hit as produce. */
+  produce: boolean;
+  plainRank: number;
 }
 
 export function scoreFdcHit(f: Record<string, any>, query: string): HitScore {
@@ -373,16 +412,21 @@ export function scoreFdcHit(f: Record<string, any>, query: string): HitScore {
   const exact = match(descTokens, queryTokens);
   const stemmed = match(descTokens.map(stem), queryTokens.map(stem));
   const multiWord = new Set(queryTokens).size > 1;
+  const single = new Set(queryTokens).size === 1;
+  const dataType = String(f.dataType ?? "");
 
   return {
     phrase: stemmed.phrase,
     allWords: stemmed.allWords,
     matched: stemmed.matched,
-    typeRank: DATA_TYPE_RANK[String(f.dataType ?? "")] ?? 0,
+    typeRank: DATA_TYPE_RANK[dataType] ?? 0,
     exactPhrase: multiWord && exact.phrase,
     exactAll: multiWord && exact.allWords,
     leads: stemmed.leads,
     density: descTokens.length ? stemmed.matched / descTokens.length : 0,
+    single,
+    produce: single && PRODUCE_WORDS.has(stem(queryTokens[0])) && produceCategory(f),
+    plainRank: PLAIN_RANK[dataType] ?? 0,
   };
 }
 
@@ -394,6 +438,11 @@ export function rankFdcHits<T extends Record<string, any>>(foods: T[], query: st
       Number(b.s.phrase) - Number(a.s.phrase) ||
       Number(b.s.allWords) - Number(a.s.allWords) ||
       b.s.matched - a.s.matched ||
+      (a.s.single
+        ? Number(b.s.produce) - Number(a.s.produce) ||
+          Number(b.s.leads) - Number(a.s.leads) ||
+          b.s.plainRank - a.s.plainRank
+        : 0) ||
       b.s.typeRank - a.s.typeRank ||
       Number(b.s.exactPhrase) - Number(a.s.exactPhrase) ||
       Number(b.s.exactAll) - Number(a.s.exactAll) ||

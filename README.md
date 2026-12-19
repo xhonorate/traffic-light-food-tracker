@@ -121,7 +121,18 @@ before they are compared, as labels are.
 
 Group detection ([src/lib/foodGroups.ts](src/lib/foodGroups.ts)) is the
 prototype's `detectGroup()`, ported line for line with only type annotations
-added; change it only alongside theirs. The engine itself
+added; change it only alongside theirs. Two changes from December 2026 are not
+in the prototype yet and should be copied into it: USDA's branded drink
+categories ("Soda", "... Nectars & Fruit Drinks", "Sport Drinks") make a
+food a drink in `fdcCatsToTags`, and soda brand names (Coke, Pepsi, Dr Pepper,
+Sprite and others) are sodas in step 1, so "Diet Dr Pepper" is no longer read
+as a pepper; and a food tagged both fruit and vegetable, as USDA's
+"Pre-Packaged Fruit & Vegetables" category does, is fruit when its name is a
+fruit (step 14), so packaged watermelon is no longer green.
+
+Admins can hide individual USDA results from every family's search under
+**Rules → Hidden foods** (`config/hiddenFoods`); `searchFoods` drops them
+before ranking. The engine itself
 ([src/lib/rules.ts](src/lib/rules.ts)) follows the prototype's `classify()`,
 except that where the prototype asks the clinician to decide or falls back to
 yellow, the app gives no verdict. The verdict is only ever used to question
@@ -178,6 +189,7 @@ safety net.
 ```
 config/rules                              the rule set (admin-editable)
 config/app                                food guide URL, program name
+config/hiddenFoods                        USDA results hidden from search (admin)
 users/{uid}                               coaches and admins, with syncId
 codes/{CODE}          → { familyId }      never readable by any client
 syncIds/{syncId}      → { kind, … }       Sync ID → coach or member; server-only
@@ -185,8 +197,8 @@ families/{familyId}
   ├── code, coachIds[], label, active, lastActiveAt
   ├── members.parent  { name, goals, syncId }
   ├── members.child   { name, goals, syncId }
-  ├── entries/{id}                        one logged food, with its meal
-  └── quickFoods/{id}                     frequently used foods
+  ├── entries/{id}                        one logged food, with its time of day
+  └── quickFoods/{id}                     frequently used foods, each person's last color
 ```
 
 `coachIds` holds the uid of every coach the family belongs to. Only the
@@ -267,7 +279,7 @@ client-writable document, so a client cannot promote itself.
   browser bundle would be scraped and its quota burned.
 - `claimFirstAdmin` refuses once any admin exists, so the bootstrap cannot be
   replayed to escalate.
-- **Every role is signed out after 10 minutes without interaction**, with a
+- **Every role is signed out after 30 minutes without interaction**, with a
   one-minute warning first. The last-activity time is kept in localStorage, so
   a session Firebase restores after the page was closed is ended too, and
   activity in one tab keeps the others alive. See
@@ -307,11 +319,18 @@ honoured.
 
 **Coach → Export** and **Admin → Export** produce CSVs over any date range.
 
-The **daily summary** uses exactly the columns the specification asked for:
+The **daily summary** starts with exactly the columns the specification asked
+for, then each person's goals and whether the day met them:
 
 ```
-Family code, User type, Date, Kcal total, #Red, #Yellow, #Green
+Family code, User type, Date, Kcal total, #Red, #Yellow, #Green,
+Green goal (min), Red goal (max), Calorie goal min, Calorie goal max,
+Green goal met, Red goal met, Calorie goal met
 ```
+
+The goals are each person's **current** goals: the app keeps no history of
+them, so a goal changed partway through shows its new value on earlier days
+too. The "met" columns use the same tests as the Goals met panel.
 
 The **detailed** export adds one row per logged food, in the same shape the
 original traffic-light logger produced so files from either tool feed the same
@@ -319,8 +338,15 @@ analysis:
 
 ```
 date, time, client, food, brand, portion, color, auto_color, overridden,
-kcal, fat_g, sugars_g, protein_g
+kcal, fat_g, sugars_g, protein_g, meal, custom
 ```
+
+`meal` and `custom` were added after the original format, at the end so its
+columns keep their places. `meal` is the time of day the food was logged
+under (`morning`, `midday`, `afternoon`, `evening`, `late`), or on entries
+from before those existed the meal (`breakfast`, `lunch`, `dinner`, `snack`).
+`custom` is `yes` when the family typed the food in themselves. `time` is when
+the food was logged, not when it was eaten.
 
 Two notes on that shape, both consequences of matching the original format:
 

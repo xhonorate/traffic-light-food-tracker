@@ -75,6 +75,30 @@ check("diet soda is red at zero calories", verdict(usda("Beverages, carbonated, 
 check("an artificial sweetener in the ingredients makes a drink red",
   verdict(usda("SPARKLING FLAVORED WATER", "Beverages", 0, 0, { dataType: "Branded", ingredients: "CARBONATED WATER, NATURAL FLAVOR, SUCRALOSE" }))[1], "red");
 
+// --- Program feedback, December 2026: live USDA records that came out wrong --
+// Branded sodas filed under USDA's "Soda" category were read as foods: "pepper"
+// made Diet Dr Pepper a green vegetable, "lime" made a Diet Coke a yellow fruit.
+const branded = { dataType: "Branded", ingredients: "CARBONATED WATER, CARAMEL COLOR, ASPARTAME" };
+check("Diet Dr Pepper (USDA category Soda) is red", verdict(usda("Diet Dr Pepper", "Soda", 0, 0, branded))[1], "red");
+check("Dr Pepper (USDA category Soda) is red", verdict(usda("Dr Pepper", "Soda", 41, 11, { dataType: "Branded" }))[1], "red");
+check("Diet Coke With Lime Flavor (Soda) is red", verdict(usda("Diet Coke With Lime Flavor, Lime", "Soda", 0, 0, branded))[1], "red");
+check("Diet Coke as a ready-to-drink beverage is red",
+  verdict(usda("Diet Coke Bottle, 12 fl oz", "Non Alcoholic Beverages - Ready to Drink", 0, 0, branded))[1], "red");
+// Packaged fruit filed under "Pre-Packaged Fruit & Vegetables" was read as a vegetable, and green.
+check("packaged watermelon is fruit, not a green vegetable",
+  verdict(usda("Watermelon", "Pre-Packaged Fruit & Vegetables", 30, 6, { dataType: "Branded" })), ["fruit", "yellow", 27]);
+check("packaged strawberries are fruit",
+  verdict(usda("Strawberries", "Pre-Packaged Fruit & Vegetables", 32, 4.9, { dataType: "Branded" }))[0], "fruit");
+check("packaged fruit salad is fruit", verdict(usda("Fruit Salad", "Pre-Packaged Fruit & Vegetables", 50, 10, { dataType: "Branded" }))[0], "fruit");
+check("a packaged vegetable in the same category stays a vegetable",
+  verdict(usda("Broccoli Florets", "Pre-Packaged Fruit & Vegetables", 34, 1.7, { dataType: "Branded" })), ["veg", "green", 22]);
+check("a packaged salad mix in the same category stays a vegetable",
+  verdict(usda("Spring Mix", "Pre-Packaged Fruit & Vegetables", 20, 1, { dataType: "Branded" }))[0], "veg");
+check("an orange bell pepper is still a vegetable",
+  verdict(usda("Peppers, bell, orange, raw", "Vegetables and Vegetable Products", 26, 4)), ["veg", "green", 17]);
+check("a fruit drink filed under juices and nectars is juice, red",
+  verdict(usda("Apple", "Fruit & Vegetable Juice, Nectars & Fruit Drinks", 46, 10, { dataType: "Branded" })), ["juice", "red", 110]);
+
 // --- The guide's serving, not the package's ---------------------------------
 check("a yogurt cup is judged as the cup (label serving 150 g)",
   verdict(usda("GREEK YOGURT, PLAIN, NONFAT", "Dairy and Egg Products", 59, 3.2, { dataType: "Branded", servingSize: 150, servingSizeUnit: "g" })), ["dairy", "yellow", 89]);
@@ -109,6 +133,10 @@ const custom = (name: string, kcal: number, isBeverage = false): FoodFacts => ({
 check("hand-entered: per-serving calories stand in", verdict(custom("Grilled chicken", 200)), ["meat", "red", 200]);
 check("hand-entered sweet is red", verdict(custom("Homemade cookie", 150))[1], "red");
 check("hand-entered water has no color", verdict(custom("Water", 0, true))[1], "none");
+// A typed-in soda is a soda even when "This is a drink" is not ticked.
+for (const name of ["Diet Coke", "Coke Zero", "Diet Pepsi", "Sprite Zero", "Diet Dr Pepper", "Zevia"]) {
+  check(`hand-entered "${name}", not ticked as a drink, is red`, verdict(custom(name, 0))[1], "red");
+}
 
 // --- Stored rule sets ----------------------------------------------------
 check("the retired rule list reads as the defaults",

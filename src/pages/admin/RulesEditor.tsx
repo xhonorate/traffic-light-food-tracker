@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { resetRules, saveRules, subscribeRules } from "../../lib/data";
 import { DEFAULT_GROUPS, DEFAULT_RULE_SET } from "../../lib/defaultRules";
@@ -118,6 +119,12 @@ export default function RulesEditor() {
         <Button variant="primary" onClick={() => setTesting(true)}>
           Test a food
         </Button>
+        <Link
+          to="/admin/foods"
+          className="tap inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 active:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+        >
+          Hidden foods
+        </Link>
         <Button
           className="ml-auto"
           onClick={() => setResetting(true)}

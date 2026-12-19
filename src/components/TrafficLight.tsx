@@ -28,6 +28,16 @@ export const COLOR_VAR: Record<EntryColor, string> = {
   none: "var(--tl-none)",
 };
 
+/** For text, borders and small glyphs. Yellow differs from its fill: a true
+ *  yellow is too light to read on white, so words and outlines use a dark
+ *  gold. Green and red read the same either way. */
+export const COLOR_INK_VAR: Record<EntryColor, string> = {
+  green: "var(--tl-green)",
+  yellow: "var(--tl-yellow-ink)",
+  red: "var(--tl-red)",
+  none: "var(--tl-none)",
+};
+
 export const COLOR_SOFT_VAR: Record<EntryColor, string> = {
   green: "var(--tl-green-soft)",
   yellow: "var(--tl-yellow-soft)",
@@ -35,11 +45,18 @@ export const COLOR_SOFT_VAR: Record<EntryColor, string> = {
   none: "var(--tl-none-soft)",
 };
 
-/** Plain-language guidance shown next to each choice. */
+/** The program's name for each color, shown beside the color's word. */
+export const COLOR_NICKNAME: Record<TrafficColor, string> = {
+  green: "Go foods",
+  yellow: "Slow Down foods",
+  red: "Stop and Think foods",
+};
+
+/** Plain-language guidance shown under each choice. */
 export const COLOR_BLURB: Record<TrafficColor, string> = {
-  green: "Go foods — eat freely. Most fruits and vegetables.",
-  yellow: "Slow foods — everyday staples in sensible portions.",
-  red: "Whoa foods — high in added sugar or fat. These use your weekly budget.",
+  green: "Eat freely. Most non-starchy vegetables.",
+  yellow: "Everyday staples in sensible portions.",
+  red: "High in added sugar or fat. These count toward your daily red goal.",
 };
 
 /**
@@ -80,7 +97,11 @@ export function ColorMark({
         />
       )}
       {color === "green" && <circle cx="12" cy="12" r="8" fill={fill} />}
-      {color === "yellow" && <path d="M12 3.5 21 19.5H3z" fill={fill} />}
+      {/* The dark-gold edge keeps the light yellow visible on white. */}
+      {color === "yellow" && (
+        <path d="M12 3.8 20.6 19.2H3.4z" fill={fill} stroke="var(--tl-yellow-edge)"
+          strokeWidth="1.6" strokeLinejoin="round" />
+      )}
       {color === "red" && (
         <path d="M12 2.6 20.1 7.3v9.4L12 21.4 3.9 16.7V7.3z" fill={fill} />
       )}
@@ -109,9 +130,9 @@ export function ColorChip({
         className,
       )}
       style={{
-        color: COLOR_VAR[color],
+        color: COLOR_INK_VAR[color],
         backgroundColor: COLOR_SOFT_VAR[color],
-        borderColor: COLOR_VAR[color],
+        borderColor: COLOR_INK_VAR[color],
       }}
     >
       <ColorMark color={color} size={size === "sm" ? 12 : 14} />
@@ -139,7 +160,7 @@ export function ColorPicker({
   return (
     <div
       role="radiogroup"
-      aria-label="What color is this food?"
+      aria-label="Choose a color for this food"
       className="grid gap-2"
     >
       {COLOR_ORDER.map((c) => {
@@ -162,7 +183,7 @@ export function ColorPicker({
             style={
               selected
                 ? {
-                    borderColor: COLOR_VAR[c],
+                    borderColor: COLOR_INK_VAR[c],
                     backgroundColor: COLOR_SOFT_VAR[c],
                   }
                 : undefined
@@ -170,11 +191,17 @@ export function ColorPicker({
           >
             <ColorMark color={c} size={26} />
             <span className="min-w-0 flex-1">
-              <span
-                className="block font-semibold"
-                style={{ color: selected ? COLOR_VAR[c] : undefined }}
-              >
-                {COLOR_WORD[c]}
+              <span className="block">
+                <span
+                  className="font-semibold"
+                  style={{ color: selected ? COLOR_INK_VAR[c] : undefined }}
+                >
+                  {COLOR_WORD[c]}
+                </span>
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {" · "}
+                  {COLOR_NICKNAME[c]}
+                </span>
               </span>
               {showBlurbs && (
                 <span className="mt-0.5 block text-xs leading-snug text-slate-500 dark:text-slate-400">
@@ -190,7 +217,7 @@ export function ColorPicker({
               )}
               style={
                 selected
-                  ? { borderColor: COLOR_VAR[c], backgroundColor: COLOR_VAR[c] }
+                  ? { borderColor: COLOR_INK_VAR[c], backgroundColor: COLOR_INK_VAR[c] }
                   : undefined
               }
             >
