@@ -1,6 +1,8 @@
 import { useAuth } from "../../lib/auth";
+import { todayKey } from "../../lib/dates";
 import { initials } from "../../lib/format";
-import { resolveGoals, type FamilyDoc, type MemberId } from "../../lib/types";
+import { goalLookup } from "../../lib/goals";
+import type { FamilyDoc, MemberId } from "../../lib/types";
 import { CenterPage, ImpersonationBanner, Logo } from "../../components/Layout";
 import { Card, cx } from "../../components/ui";
 
@@ -37,6 +39,12 @@ export default function MemberSelect({
           <div className="grid gap-3">
             {MEMBERS.map(({ id, role }) => {
               const m = family.members[id];
+              // Today's goals, left off until some are set.
+              const goals = goalLookup(family, id)(todayKey());
+              const goalText = [
+                goals.green !== null && `${goals.green} green`,
+                goals.red !== null && `${goals.red} red`,
+              ].filter(Boolean).join(", ");
               return (
                 <Card key={id} className="overflow-hidden">
                   <button
@@ -63,7 +71,7 @@ export default function MemberSelect({
                       </span>
                       <span className="mt-0.5 block text-sm text-slate-500 dark:text-slate-400">
                         {role}
-                        {` · ${resolveGoals(m, id).dailyGreen} green, ${resolveGoals(m, id).dailyRed} red a day`}
+                        {goalText && ` · ${goalText} a day`}
                       </span>
                     </span>
                     <svg viewBox="0 0 20 20" className="size-5 shrink-0 text-slate-400" fill="none"

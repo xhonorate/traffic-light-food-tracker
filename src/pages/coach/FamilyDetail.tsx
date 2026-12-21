@@ -15,8 +15,10 @@ import {
   weekWindow,
 } from "../../lib/dates";
 import { n0, formatServings } from "../../lib/format";
-import { formatKcalRange } from "../../lib/goals";
+import { formatKcalRange, goalLookup, localDayGoals } from "../../lib/goals";
+import { useGoalSync } from "../../lib/useGoalSync";
 import {
+  GOAL_SOURCE,
   KCAL_BAND,
   MEAL_LABEL,
   resolveGoals,
@@ -48,6 +50,7 @@ import {
 } from "../../components/TrafficLight";
 import { WeekChart } from "../../components/WeekChart";
 import GoalsPanel from "../../components/GoalsPanel";
+import QuestGoals from "../../components/QuestGoals";
 import CodeBadge from "../../components/CodeBadge";
 import { chromeFor } from "../../components/navs";
 
@@ -74,6 +77,10 @@ export default function FamilyDetail() {
     if (!familyId) return;
     return subscribeFamily(familyId, setFamily, (e) => setError(e.message));
   }, [familyId]);
+
+  // Opening the page asks Quest for this family's goals; the answer comes
+  // back through the subscription above.
+  const goalSync = useGoalSync(familyId ? [familyId] : []);
 
   useEffect(() => {
     if (!familyId) return;
@@ -117,10 +124,7 @@ export default function FamilyDetail() {
     return s;
   }, [memberEntries]);
 
-  const goals = useMemo(
-    () => resolveGoals(family?.members?.[member], member),
-    [family, member],
-  );
+  const goalsFor = useMemo(() => goalLookup(family, member), [family, member]);
 
   if (error && !family) {
     return (
@@ -240,17 +244,27 @@ export default function FamilyDetail() {
           subtitle={`What ${info?.name || member} is working to each day`}
         />
         <div className="p-4">
-          <GoalsEditor
-            key={`${family.id}-${member}`}
-            value={goals}
-            kcalLocked={member === "child"}
-            onSave={async (g) => {
-              await setMemberGoals(family.id, member, g);
-              setToast("Goals updated");
-            }}
-          />
+          {GOAL_SOURCE === "quest" ? (
+            <QuestGoals
+              family={family}
+              member={member}
+              syncing={goalSync.syncing}
+              syncFailed={goalSync.failed}
+              onRefresh={() => void goalSync.refresh()}
+            />
+          ) : (
+            <GoalsEditor
+              key={`${family.id}-${member}`}
+              value={resolveGoals(family.members[member], member)}
+              kcalLocked={member === "child"}
+              onSave={async (g) => {
+                await setMemberGoals(family.id, member, g);
+                setToast("Goals updated");
+              }}
+            />
+          )}
           <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <GoalsPanel days={week} entries={memberEntries} goals={goals} />
+            <GoalsPanel days={week} entries={memberEntries} goalsFor={goalsFor} />
           </div>
         </div>
       </Card>
@@ -345,7 +359,9 @@ export default function FamilyDetail() {
   );
 }
 
-/** The three daily targets, edited together and saved as one document field. */
+/** The three daily targets, edited together and saved as one document field.
+ *  Used only when goals are kept in this app (`GOAL_SOURCE` "local"); while
+ *  they come from Quest the page shows `QuestGoals` instead. */
 function GoalsEditor({
   value,
   kcalLocked,
@@ -390,8 +406,8 @@ function GoalsEditor({
       key: "dailyKcal" as const,
       label: "Calorie target a day",
       hint: kcalLocked
-        ? `Fixed for children: green from ${formatKcalRange(parsed)}`
-        : `Green from ${formatKcalRange(parsed)} (±${KCAL_BAND})`,
+        ? `Fixed for children: green from ${formatKcalRange(localDayGoals(parsed).kcalMin ?? 0)}`
+        : `Green from ${formatKcalRange(localDayGoals(parsed).kcalMin ?? 0)} (±${KCAL_BAND})`,
       unit: "kcal",
     },
   ];

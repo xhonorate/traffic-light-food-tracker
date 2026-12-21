@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { FireIcon } from "@heroicons/react/24/solid";
 import {
-  summariseGoals, dayValueFor, missDistance,
-  type GoalKey, type DayGoalResult,
+  summariseGoals, dayValueFor, hasGoal, missDistance, targetText,
+  type GoalKey, type GoalLookup, type DayGoalResult,
 } from "../lib/goals";
 import { formatDayLetter, formatShort, isToday } from "../lib/dates";
-import type { LogEntry, MemberGoals } from "../lib/types";
+import type { LogEntry } from "../lib/types";
 import { ColorMark } from "./TrafficLight";
 import { cx } from "./ui";
 
@@ -15,6 +15,11 @@ import { cx } from "./ui";
  * Each goal gets a headline count plus a seven-cell strip, one per day. The
  * strip is the chart: it shows not just how many days were met but *which*,
  * so a coach can tell a bad run from a scattered miss.
+ *
+ * Each day is scored against the goals in force on that day, so a goal that
+ * changed part-way through the week is judged by the old figure before the
+ * change and the new one after. A day before a goal was first set is shown
+ * blank and left out of the count.
  *
  * Cell colour encodes outcome, not which goal it belongs to -- success is
  * always green, a near miss amber, a clear miss red. Each state also carries
@@ -30,7 +35,7 @@ const CELL = {
   far: { bg: "var(--tl-red)", border: "var(--tl-red)" },
 } as const;
 
-type CellState = "met" | "near" | "far" | "none";
+type CellState = "met" | "near" | "far" | "none" | "nogoal";
 
 function GoalIcon({ goalKey, size = 14 }: { goalKey: GoalKey; size?: number }) {
   if (goalKey === "green") return <ColorMark color="green" size={size} />;
@@ -68,6 +73,8 @@ function CellGlyph({ state }: { state: CellState }) {
       </svg>
     );
   }
+  // No goal that day: an empty cell, with nothing to tick or cross.
+  if (state === "nogoal") return null;
   return (
     <svg viewBox="0 0 14 14" className="size-3 text-slate-300 dark:text-slate-600" aria-hidden="true">
       <circle cx="7" cy="7" r="1.4" fill="currentColor" />
@@ -80,13 +87,28 @@ const STATE_WORD: Record<CellState, string> = {
   near: "just missed",
   far: "missed",
   none: "nothing logged",
+  nogoal: "no goal set",
 };
+
+/** Classes for the two states that carry no outcome color. */
+const PLAIN_CELL: Partial<Record<CellState, string>> = {
+  none: "border-dashed border-slate-300 bg-transparent dark:border-slate-700",
+  nogoal: "border-transparent bg-slate-100 dark:bg-slate-800",
+};
+
+/** "goal 5 or more", for a day's tooltip. */
+function dayGoalText(day: DayGoalResult, key: GoalKey): string {
+  const target = targetText(key, day.goals);
+  return target ? `goal ${target.replace(/ a day$/, "")}` : "no goal set";
+}
 
 function DayCell({
   day, state, goalKey,
 }: { day: DayGoalResult; state: CellState; goalKey: GoalKey }) {
   const [open, setOpen] = useState(false);
-  const tone = state === "none" ? null : CELL[state];
+  const tone = state === "none" || state === "nogoal" ? null : CELL[state];
+  const value = dayValueFor(day, goalKey);
+  const goal = dayGoalText(day, goalKey);
 
   return (
     <div className="relative flex flex-1 flex-col items-center gap-1">
@@ -97,10 +119,13 @@ function DayCell({
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => setOpen((o) => !o)}
-        aria-label={`${formatShort(day.date)}: ${dayValueFor(day, goalKey)}, ${STATE_WORD[state]}`}
+        aria-label={
+          `${formatShort(day.date)}: ${value}, ${goal}`
+          + (state === "nogoal" ? "" : `, ${STATE_WORD[state]}`)
+        }
         className={cx(
           "grid aspect-square w-full max-w-9 place-items-center rounded-lg border-2 transition-colors",
-          state === "none" && "border-dashed border-slate-300 bg-transparent dark:border-slate-700",
+          PLAIN_CELL[state],
         )}
         style={tone ? { backgroundColor: tone.bg, borderColor: tone.border } : undefined}
       >
@@ -118,7 +143,7 @@ function DayCell({
 
       {open && (
         <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 w-max -translate-x-1/2 rounded-lg bg-slate-900 px-2 py-1 text-[11px] whitespace-nowrap text-white shadow-lg dark:bg-slate-700">
-          {formatShort(day.date)} · {dayValueFor(day, goalKey)}
+          {formatShort(day.date)} · {value} · {goal}
         </div>
       )}
     </div>
@@ -126,26 +151,43 @@ function DayCell({
 }
 
 export default function GoalsPanel({
-  days, entries, goals, className, heading = "Goals met in the last 7 days",
+  days, entries, goalsFor, className, heading = "Goals met in the last 7 days",
+  noGoals = "No goals are set for these days.",
 }: {
   days: string[];
   entries: LogEntry[];
-  goals: MemberGoals;
+  /** The person's goals on a given day (`goalLookup`). */
+  goalsFor: GoalLookup;
   className?: string;
   heading?: string;
+  /** Shown instead of the strips when no goal is set on any of the days. */
+  noGoals?: string;
 }) {
   const summaries = useMemo(
-    () => summariseGoals(days, entries, goals),
-    [days, entries, goals],
+    () => summariseGoals(days, entries, goalsFor),
+    [days, entries, goalsFor],
   );
 
   const anyLogged = summaries[0]?.days.some((d) => d.logged) ?? false;
 
   const stateFor = (day: DayGoalResult, key: GoalKey): CellState => {
+    if (!hasGoal(day.goals, key)) return "nogoal";
     if (!day.logged) return "none";
     if (day.met[key]) return "met";
-    return missDistance(day, key, goals);
+    return missDistance(day, key);
   };
+
+  if (summaries.every((s) => s.goalDays === 0)) {
+    return (
+      <section className={className}>
+        <h3 className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-300">{heading}</h3>
+        <p className="text-sm text-slate-500 dark:text-slate-400">{noGoals}</p>
+      </section>
+    );
+  }
+
+  const anyUnset = summaries.some((s) => s.goalDays < s.days.length);
+  const anyChanged = summaries.some((s) => s.changed);
 
   return (
     <section className={className}>
@@ -158,14 +200,18 @@ export default function GoalsPanel({
               <span className="flex items-center gap-1.5 text-sm text-slate-700 dark:text-slate-300">
                 <GoalIcon goalKey={s.key} />
                 <span className="font-medium">{s.label}</span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">{s.target}</span>
-              </span>
-              <span className="shrink-0 text-sm tabular-nums text-slate-600 dark:text-slate-400">
-                <span className="text-lg font-semibold text-slate-900 dark:text-slate-50">
-                  {s.metCount}
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {s.target ?? "not set"}
                 </span>
-                {" "}/ {s.days.length} days
               </span>
+              {s.goalDays > 0 && (
+                <span className="shrink-0 text-sm tabular-nums text-slate-600 dark:text-slate-400">
+                  <span className="text-lg font-semibold text-slate-900 dark:text-slate-50">
+                    {s.metCount}
+                  </span>
+                  {" "}/ {s.goalDays} {s.goalDays === 1 ? "day" : "days"}
+                </span>
+              )}
             </div>
 
             <div className="flex gap-1.5">
@@ -189,14 +235,14 @@ export default function GoalsPanel({
           { s: "near" as const, label: "within 20%" },
           { s: "far" as const, label: "missed" },
           { s: "none" as const, label: "nothing logged" },
+          ...(anyUnset ? [{ s: "nogoal" as const, label: "no goal set yet" }] : []),
         ]).map(({ s, label }) => (
           <li key={s} className="flex items-center gap-1.5">
             <span
-              className={cx(
-                "grid size-4 place-items-center rounded border-2",
-                s === "none" && "border-dashed border-slate-300 dark:border-slate-700",
-              )}
-              style={s === "none" ? undefined : { backgroundColor: CELL[s].bg, borderColor: CELL[s].border }}
+              className={cx("grid size-4 place-items-center rounded border-2", PLAIN_CELL[s])}
+              style={s === "none" || s === "nogoal"
+                ? undefined
+                : { backgroundColor: CELL[s].bg, borderColor: CELL[s].border }}
             >
               <CellGlyph state={s} />
             </span>
@@ -209,6 +255,7 @@ export default function GoalsPanel({
         A day with nothing logged does not count as met — an empty day would
         otherwise pass the &ldquo;at most&rdquo; red goal automatically.
         Calories count as met only inside the range; too few misses it too.
+        {anyChanged && " A goal changed during these days: each day is scored against the goal it had then, and the goal shown is the current one."}
       </p>
     </section>
   );

@@ -4,9 +4,11 @@ import { ChevronRightIcon, FireIcon } from "@heroicons/react/24/solid";
 import { useAuth } from "../../lib/auth";
 import { fetchEntriesRange, subscribeFamilies } from "../../lib/data";
 import { addDays, formatDateTime, formatShort, todayKey, weekWindow } from "../../lib/dates";
-import { evaluateDays, type GoalKey } from "../../lib/goals";
+import { GOAL_KEYS, anyGoalsStale, evaluateDays, goalLookup, hasGoal, type GoalKey } from "../../lib/goals";
 import { n0, pluralize } from "../../lib/format";
-import { resolveGoals, type FamilyDoc, type LogEntry, type MemberId } from "../../lib/types";
+import { useGoalSync } from "../../lib/useGoalSync";
+import type { FamilyDoc, LogEntry, MemberId } from "../../lib/types";
+import { STALE_GOALS_NOTE } from "../../components/QuestGoals";
 import { Layout } from "../../components/Layout";
 import { chromeFor } from "../../components/navs";
 import {
@@ -23,9 +25,10 @@ const MEMBERS: MemberId[] = ["parent", "child"];
 interface GoalStat {
   key: GoalKey;
   label: string;
-  /** Share of *logged* member-days that met this goal, 0..1. */
+  /** Share of *logged* member-days with this goal set that met it, 0..1. */
   rate: number;
   met: number;
+  /** Logged member-days on which this goal was set. */
   logged: number;
   /** Per-week rate, oldest first. `null` where nothing was logged that week. */
   trend: (number | null)[];
@@ -35,7 +38,10 @@ interface FamilyStat {
   family: FamilyDoc;
   loggedDays: number;
   possibleDays: number;
+  /** Logged days with at least one goal set: the days that can be scored. */
+  scoredDays: number;
   metAll: number;
+  /** Share of scored days that met every goal set; null with none to score. */
   rate: number | null;
 }
 
@@ -55,8 +61,8 @@ function TrendBars({ trend, goalKey }: { trend: (number | null)[]; goalKey: Goal
       aria-label={`Weekly attainment: ${trend.map((v, i) =>
         `week ${i + 1} ${v === null ? "no data" : Math.round(v * 100) + "%"}`).join(", ")}`}>
       {trend.map((v, i) => (
-        <div key={i} className="flex flex-1 flex-col justify-end" title={
-          v === null ? "Nothing logged" : `${Math.round(v * 100)}% of logged days`
+        <div key={i} className="flex h-full flex-1 flex-col justify-end" title={
+          v === null ? "Nothing to score" : `${Math.round(v * 100)}% of logged days`
         }>
           {v === null ? (
             <div className="h-1 rounded-sm border-t-2 border-dashed border-slate-300 dark:border-slate-700" />
@@ -93,15 +99,25 @@ export default function CoachOverview() {
     );
   }, [user, claims?.role]);
 
+  // Which families are on the page, as a string: the list itself is a new
+  // array every time any family record changes (a family logging in, goals
+  // arriving from Quest), and neither is a reason to read every log again.
+  const familyKey = families ? families.map((f) => f.id).sort().join(",") : null;
+  const familyIds = useMemo(() => (familyKey ? familyKey.split(",") : []), [familyKey]);
+
+  // Opening the overview asks Quest for every family's goals; they arrive on
+  // the family records through the subscription above.
+  const goalSync = useGoalSync(familyIds);
+
   useEffect(() => {
-    if (!families) return;
+    if (familyKey === null) return;
     let live = true;
     setEntriesByFamily(null);
     (async () => {
       const map = new Map<string, LogEntry[]>();
       try {
-        for (const f of families) {
-          map.set(f.id, await fetchEntriesRange(f.id, from, today));
+        for (const id of familyIds) {
+          map.set(id, await fetchEntriesRange(id, from, today));
         }
         if (live) setEntriesByFamily(map);
       } catch (e) {
@@ -109,7 +125,7 @@ export default function CoachOverview() {
       }
     })();
     return () => { live = false; };
-  }, [families, from, today]);
+  }, [familyKey, familyIds, from, today]);
 
   const allDays = useMemo(
     () => Array.from({ length: WINDOW_DAYS }, (_, i) => addDays(from, i)),
@@ -129,11 +145,7 @@ export default function CoachOverview() {
     };
     if (!families || !entriesByFamily) return empty;
 
-    const keys: { key: GoalKey; label: string }[] = [
-      { key: "green", label: "Green food servings" },
-      { key: "red", label: "Red food servings" },
-      { key: "kcal", label: "Calories" },
-    ];
+    const keys = GOAL_KEYS;
 
     const totals: Record<GoalKey, { met: number; logged: number }> = {
       green: { met: 0, logged: 0 }, red: { met: 0, logged: 0 }, kcal: { met: 0, logged: 0 },
@@ -154,33 +166,34 @@ export default function CoachOverview() {
       totalEntries += rows.length;
 
       let famLogged = 0;
+      let famScored = 0;
       let famMetAll = 0;
 
       for (const m of MEMBERS) {
-        const goals = resolveGoals(f.members?.[m], m);
         const mine = rows.filter((r) => r.memberId === m);
 
-        const evaluated = evaluateDays(allDays, mine, goals);
-        for (const d of evaluated) {
+        // Each day against the goals in force on that day. A goal that was
+        // not set on a day is left out of that day's score, not failed.
+        evaluateDays(allDays, mine, goalLookup(f, m)).forEach((d, i) => {
           possibleDays += 1;
-          if (!d.logged) continue;
+          if (!d.logged) return;
           loggedDays += 1;
           famLogged += 1;
-          if (d.met.green && d.met.red && d.met.kcal) famMetAll += 1;
-          for (const { key } of keys) {
-            totals[key].logged += 1;
-            if (d.met[key]) totals[key].met += 1;
-          }
-        }
 
-        // Same evaluation, bucketed by week for the trend.
-        weekBuckets.forEach((bucket, wi) => {
-          const inWeek = evaluateDays(bucket, mine, goals);
-          for (const d of inWeek) {
-            if (!d.logged) continue;
-            for (const { key } of keys) {
-              weekly[key][wi].logged += 1;
-              if (d.met[key]) weekly[key][wi].met += 1;
+          const set = keys.filter(({ key }) => hasGoal(d.goals, key));
+          if (set.length > 0) {
+            famScored += 1;
+            if (set.every(({ key }) => d.met[key])) famMetAll += 1;
+          }
+          // The window is whole weeks, oldest first, so the day's position
+          // gives its week.
+          const wi = Math.floor(i / 7);
+          for (const { key } of set) {
+            totals[key].logged += 1;
+            weekly[key][wi].logged += 1;
+            if (d.met[key]) {
+              totals[key].met += 1;
+              weekly[key][wi].met += 1;
             }
           }
         });
@@ -190,8 +203,9 @@ export default function CoachOverview() {
         family: f,
         loggedDays: famLogged,
         possibleDays: allDays.length * MEMBERS.length,
+        scoredDays: famScored,
         metAll: famMetAll,
-        rate: famLogged > 0 ? famMetAll / famLogged : null,
+        rate: famScored > 0 ? famMetAll / famScored : null,
       });
     }
 
@@ -223,10 +237,13 @@ export default function CoachOverview() {
 
   const loading = families === null;
   const loggingRate = possibleDays > 0 ? loggedDays / possibleDays : 0;
+  const scoredDays = familyStats.reduce((n, s) => n + s.scoredDays, 0);
+  const goalsStale = goalSync.failed || anyGoalsStale(families ?? []);
 
   return (
     <Layout nav={nav} title="Overview">
       {error && <Banner tone="error" className="mb-3">{error}</Banner>}
+      {goalsStale && <Banner tone="warn" className="mb-3">{STALE_GOALS_NOTE}</Banner>}
 
       {loading ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -249,11 +266,11 @@ export default function CoachOverview() {
               sub={`${n0(loggedDays)} of ${n0(possibleDays)} person-days`} />
             <Stat label="Foods logged" value={n0(totalEntries)} sub={`last ${WINDOW_DAYS} days`} />
             <Stat
-              label="All 3 goals met"
-              value={loggedDays > 0
-                ? `${Math.round((familyStats.reduce((n, s) => n + s.metAll, 0) / loggedDays) * 100)}%`
+              label="All goals met"
+              value={scoredDays > 0
+                ? `${Math.round((familyStats.reduce((n, s) => n + s.metAll, 0) / scoredDays) * 100)}%`
                 : "–"}
-              sub="of logged days"
+              sub={scoredDays > 0 || loggedDays === 0 ? "of logged days" : "no goals set yet"}
             />
           </div>
 
@@ -281,10 +298,12 @@ export default function CoachOverview() {
                       </div>
                       <div className="mb-2 flex items-baseline gap-1.5">
                         <span className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
-                          {Math.round(g.rate * 100)}%
+                          {g.logged > 0 ? `${Math.round(g.rate * 100)}%` : "–"}
                         </span>
                         <span className="text-xs text-slate-500 dark:text-slate-400">
-                          {n0(g.met)} of {n0(g.logged)} days
+                          {g.logged > 0
+                            ? `${n0(g.met)} of ${n0(g.logged)} days`
+                            : "not set on any logged day"}
                         </span>
                       </div>
                       <TrendBars trend={g.trend} goalKey={g.key} />
@@ -299,7 +318,8 @@ export default function CoachOverview() {
               <p className="mt-4 text-[11px] leading-snug text-slate-400 dark:text-slate-500">
                 Percentages are of days that were actually logged, so a family who logs
                 little is not counted as failing. Engagement is the separate
-                &ldquo;Days logged&rdquo; figure above.
+                &ldquo;Days logged&rdquo; figure above. Each day is scored against the
+                goals in force on that day; a day before a goal was set is left out.
               </p>
             </div>
           </Card>
@@ -328,7 +348,7 @@ export default function CoachOverview() {
                               ? `No foods logged · last active ${formatDateTime(s.family.lastActiveAt)}`
                               : "Has never signed in"
                             : `${s.loggedDays} ${pluralize(s.loggedDays, "day")} logged · ` +
-                              `${Math.round((s.rate ?? 0) * 100)}% met all three goals`}
+                              `${Math.round((s.rate ?? 0) * 100)}% met all their goals`}
                         </p>
                       </div>
                       {s.loggedDays === 0

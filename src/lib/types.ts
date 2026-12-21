@@ -136,9 +136,71 @@ export interface UserDoc {
 }
 
 /**
- * The three daily targets a coach sets per person. One is a ceiling, one a
- * floor and one a band -- kept explicit in the field docs because "goal" alone
- * is ambiguous and the direction decides whether a day counts as met.
+ * Where daily goals come from.
+ *
+ *   "quest"  Quest is the source of truth (the Together for Health study).
+ *            Goals are pulled from Quest as a dated history and are read-only
+ *            here: the goal boxes are shown greyed out.
+ *   "local"  Coaches set goals in this app, one current set per person, as
+ *            before Quest. For a study that does not use Quest.
+ *
+ * Everything that needs a goal asks `goalLookup` (lib/goals.ts), which is the
+ * one place this is read for scoring.
+ */
+export type GoalSource = "quest" | "local";
+export const GOAL_SOURCE = "quest" as GoalSource;
+
+/**
+ * One row of a person's goal history, as Quest reports it. A row applies from
+ * its date until the next row. A null is a goal that row left as it was, so
+ * the earlier value carries on (`goalsOnDay` in lib/goals.ts).
+ * Must match `GoalRow` in functions/src/quest.ts.
+ */
+export interface GoalRow {
+  /** First day the row applies, `YYYY-MM-DD`. */
+  from: string;
+  /** Floor: at least this many green food servings a day. */
+  green: number | null;
+  /** Ceiling: at most this many red food servings a day. */
+  red: number | null;
+  /** Bottom of the daily calorie range; the top is `KCAL_RANGE` above it. */
+  kcalMin: number | null;
+}
+
+/**
+ * The copy of one person's goal history pulled from Quest, kept on the family
+ * record at `questGoals.{memberId}`. Written only by the `syncGoals` function.
+ * Must match `StoredGoals` in functions/src/quest.ts.
+ */
+export interface QuestGoals {
+  /** The Sync ID this copy was pulled for. Read it through `questGoalsOf`,
+   *  which drops a copy left over from a different Sync ID. */
+  syncId: string;
+  /** Rows as Quest reported them, oldest first. */
+  history: GoalRow[];
+  /** How the latest pull went: `ok`; `unknown`, Quest has no account with
+   *  this Sync ID; `failed`, no usable answer, so `history` is the last good
+   *  copy. */
+  status: "ok" | "unknown" | "failed";
+  /** When Quest was last asked. */
+  checkedAt: number;
+  /** When Quest last answered; null if it never has. */
+  syncedAt: number | null;
+}
+
+/** The goals in force for one person on one day. A null is a goal that has
+ *  not been set: the day is neither met nor missed for it. */
+export interface DayGoals {
+  green: number | null;
+  red: number | null;
+  kcalMin: number | null;
+}
+
+/**
+ * The three daily targets a coach sets per person when goals are kept in this
+ * app (`GOAL_SOURCE` "local"). One is a ceiling, one a floor and one a band --
+ * kept explicit in the field docs because "goal" alone is ambiguous and the
+ * direction decides whether a day counts as met.
  */
 export interface MemberGoals {
   /** Ceiling: at most this many red foods in a day. */
@@ -152,6 +214,10 @@ export interface MemberGoals {
 
 /** Half-width of the calorie band: a 1650 target is met from 1500 to 1800. */
 export const KCAL_BAND = 150;
+
+/** Width of the calorie range. Quest sends its bottom (`calorieMinimum`), so
+ *  1500 is met from 1500 to 1800. */
+export const KCAL_RANGE = KCAL_BAND * 2;
 
 /** The child's calorie target is fixed by the program, not set by coaches:
  *  1200-1500 a day. Anything stored on the family record is ignored. */
@@ -176,8 +242,9 @@ export interface FamilyMember {
    *  Absent on families created before Sync IDs. Changed only through the
    *  `setSyncId` function. */
   syncId?: string;
-  /** The coach-set daily targets. Absent on families created before goals
-   *  existed -- read it through `resolveGoals`, never directly. */
+  /** The coach-set daily targets, used when `GOAL_SOURCE` is "local". Absent
+   *  on families created before goals existed -- read it through
+   *  `resolveGoals`, never directly. */
   goals?: MemberGoals;
   /** @deprecated Weekly red-food budget from the original spec. Superseded by
    *  `goals.dailyRed`. Retained so families created earlier keep working, and
@@ -257,6 +324,21 @@ export interface FamilyDoc {
   createdAt: number;
   lastActiveAt: number | null;
   members: Record<MemberId, FamilyMember>;
+  /** Each person's goal history from Quest. Absent until the first pull, and
+   *  for a person with no Sync ID. Read it through `questGoalsOf`. */
+  questGoals?: Partial<Record<MemberId, QuestGoals>>;
+}
+
+/** A person's goals from Quest, or null when there is no copy for the Sync ID
+ *  they have now (never pulled, not linked, or re-linked since). */
+export function questGoalsOf(
+  family: Pick<FamilyDoc, "members" | "questGoals"> | null | undefined,
+  memberId: MemberId,
+): QuestGoals | null {
+  const stored = family?.questGoals?.[memberId];
+  const syncId = family?.members?.[memberId]?.syncId;
+  if (!stored || !syncId || stored.syncId !== syncId) return null;
+  return { ...stored, history: Array.isArray(stored.history) ? stored.history : [] };
 }
 
 /** One logged food. Denormalised nutrition is stored at log time so that

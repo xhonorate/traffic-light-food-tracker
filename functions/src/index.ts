@@ -3,8 +3,9 @@
  *
  * Everything that must not be trusted to a browser lives here: minting
  * sessions from family codes, creating and deleting accounts, "login as",
- * proxying the USDA lookup so the API key stays server-side, and the HTTP
- * API the external platform (3C) uses to roster people and read their data.
+ * proxying the USDA lookup so the API key stays server-side, pulling each
+ * person's goals from Quest, and the HTTP API the external platform (3C)
+ * uses to roster people and read their data.
  */
 
 import { applicationDefault, initializeApp } from "firebase-admin/app";
@@ -21,6 +22,10 @@ import {
   apiKeyMatches, readDateBound, readSyncId, rollUpDays, sameOwner,
   type MemberId, type SyncOwner,
 } from "./sync";
+import {
+  fetchQuestGoals, isFresh, nextStored,
+  type QuestConfig, type QuestResult, type StoredGoals,
+} from "./quest";
 
 initializeApp();
 const db = getFirestore();
@@ -1205,6 +1210,160 @@ export const recordLogin = onCall(async (req) => {
     .catch(() => undefined);
   return { ok: true as const };
 });
+
+
+// ---------------------------------------------------------------------------
+// Goals from Quest
+//
+// Quest is the source of truth for daily goals (see quest.ts). The app asks
+// for them at the moment it needs them -- a dashboard opening, a CSV being
+// built -- by calling `syncGoals`, which pulls each person's goal history
+// from Quest and keeps it on the family record at `questGoals.{memberId}`.
+// Clients read it from there and can never write it (firestore.rules).
+// ---------------------------------------------------------------------------
+
+/** Quest's key for this environment, sent as `X-API-Key`. QA and prod have
+ *  different keys. Set with:
+ *  `firebase functions:secrets:set QUEST_API_KEY` */
+const QUEST_API_KEY = defineSecret("QUEST_API_KEY");
+
+/** Sent as `cccisd-bypass-firewall` so Quest's firewall lets the request in.
+ *  The same value for QA and prod. Set with:
+ *  `firebase functions:secrets:set QUEST_FIREWALL_KEY` */
+const QUEST_FIREWALL_KEY = defineSecret("QUEST_FIREWALL_KEY");
+
+/** Which Quest to ask. Each Firebase project names its own in
+ *  functions/.env.<projectId>, which the CLI loads into the environment on
+ *  deploy. Anything else (the emulators, a new project) asks QA, so a stray
+ *  setup never reads production. Read from the environment rather than
+ *  declared as a parameter, which would make the CLI stop and ask for it. */
+const questBaseUrl = () => (process.env.QUEST_BASE_URL || "https://qa.ryse.quest4data.com").trim();
+
+/** A copy this recent answers without asking Quest again, so moving between
+ *  screens does not repeat the same requests. */
+const QUEST_FRESH_MS = 60_000;
+/** The same, for a forced refresh (the Refresh button, a CSV download). */
+const QUEST_FORCED_FRESH_MS = 5_000;
+/** Families per call. The client sends a longer list in batches. */
+const MAX_SYNC_FAMILIES = 25;
+/** People asked about at the same time. */
+const QUEST_CONCURRENCY = 6;
+/** After this many failures in a row within one call Quest is taken to be
+ *  down, and the rest are marked failed without being tried. */
+const QUEST_GIVE_UP_AFTER = 4;
+
+/** A secret set from a Windows shell can pick up a byte-order mark. */
+const cleanSecret = (v: string) => v.replace(/^\uFEFF/, "").trim();
+
+/**
+ * Pull goal histories from Quest for the given families and store them.
+ * Returns what is now stored for each linked person, so a caller building a
+ * CSV has the fresh copy in hand. A person with no Sync ID is left out.
+ *
+ * Anyone who can see a family may refresh it: its coaches, an administrator,
+ * and the family itself (for its own record only).
+ */
+export const syncGoals = onCall(
+  { secrets: [QUEST_API_KEY, QUEST_FIREWALL_KEY], timeoutSeconds: 120 },
+  async (req) => {
+    const caller = requireAuth(req);
+    if (caller.role !== "family") await assertEnabled(caller.uid);
+
+    const raw: unknown = req.data?.familyIds;
+    if (
+      !Array.isArray(raw) || raw.length === 0 || raw.length > MAX_SYNC_FAMILIES
+      || raw.some((x) => typeof x !== "string" || !x || x.includes("/"))
+    ) {
+      throw new HttpsError("invalid-argument", `Send between 1 and ${MAX_SYNC_FAMILIES} family ids.`);
+    }
+    const familyIds = [...new Set(raw as string[])];
+
+    const cfg: QuestConfig = {
+      baseUrl: questBaseUrl(),
+      apiKey: cleanSecret(QUEST_API_KEY.value()),
+      firewallKey: cleanSecret(QUEST_FIREWALL_KEY.value()),
+    };
+    if (!cfg.apiKey || !cfg.firewallKey || !cfg.baseUrl.startsWith("https://")) {
+      logger.error("Quest is not configured (QUEST_API_KEY, QUEST_FIREWALL_KEY, QUEST_BASE_URL).");
+      throw new HttpsError("failed-precondition", "Goals are not connected to Quest on this server.");
+    }
+
+    // A family session may not force: it would let a browser hammer Quest.
+    const maxAge = req.data?.force === true && caller.role !== "family"
+      ? QUEST_FORCED_FRESH_MS
+      : QUEST_FRESH_MS;
+    const isAdmin = caller.role === "admin" || (caller.role === "coach" && await actsAsAdmin(caller));
+    const denied = () => new HttpsError("permission-denied", "You do not have access to one of those families.");
+
+    const snaps = await db.getAll(...familyIds.map((id) => db.doc(`families/${id}`)));
+    const now = Date.now();
+    const out: Record<string, Partial<Record<MemberId, StoredGoals>>> = {};
+    const jobs: { ref: DocumentReference; memberId: MemberId; syncId: string; prev?: StoredGoals }[] = [];
+
+    for (const snap of snaps) {
+      const data = snap.data();
+      if (caller.role === "family") {
+        if (caller.familyId !== snap.id) throw denied();
+      } else if (snap.exists && !isAdmin && !coachIdsOf(data).includes(caller.uid)) {
+        throw denied();
+      }
+      // Deleted while the page was open: nothing to refresh.
+      if (!snap.exists) continue;
+
+      out[snap.id] = {};
+      for (const memberId of MEMBER_IDS) {
+        const syncId: unknown = data?.members?.[memberId]?.syncId;
+        if (typeof syncId !== "string" || !syncId) continue;
+        const prev = data?.questGoals?.[memberId] as StoredGoals | undefined;
+        if (isFresh(prev, syncId, now, maxAge)) {
+          out[snap.id][memberId] = prev;
+        } else {
+          jobs.push({ ref: snap.ref, memberId, syncId, prev });
+        }
+      }
+    }
+
+    const patches = new Map<string, { ref: DocumentReference; patch: Record<string, StoredGoals> }>();
+    let failuresInARow = 0;
+    let skipped = 0;
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++];
+        let result: QuestResult;
+        if (failuresInARow >= QUEST_GIVE_UP_AFTER) {
+          skipped += 1;
+          result = { status: "failed", detail: "not tried: Quest is not answering", retryable: false };
+        } else {
+          result = await fetchQuestGoals(job.syncId, cfg);
+          if (result.status === "failed") {
+            failuresInARow += 1;
+            logger.warn("Quest goals pull failed", {
+              familyId: job.ref.id, memberId: job.memberId, syncId: job.syncId, detail: result.detail,
+            });
+          } else {
+            failuresInARow = 0;
+          }
+        }
+        const stored = nextStored(job.prev, job.syncId, result, Date.now());
+        out[job.ref.id][job.memberId] = stored;
+        const entry = patches.get(job.ref.id) ?? { ref: job.ref, patch: {} };
+        entry.patch[`questGoals.${job.memberId}`] = stored;
+        patches.set(job.ref.id, entry);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(QUEST_CONCURRENCY, jobs.length) }, worker));
+    if (skipped > 0) logger.warn("Quest is not answering; gave up on the rest", { skipped });
+
+    await Promise.all([...patches.values()].map(({ ref, patch }) =>
+      // The family may have been deleted since it was read; that is fine.
+      ref.update(patch).catch((e) => {
+        logger.warn("Could not store Quest goals", { familyId: ref.id, error: (e as Error).message });
+      })));
+
+    return { families: out };
+  },
+);
 
 
 // ---------------------------------------------------------------------------

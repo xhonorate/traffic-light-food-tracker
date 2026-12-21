@@ -20,13 +20,13 @@ import {
   weekWindow,
 } from "../../lib/dates";
 import { n0, formatServings, pluralize } from "../../lib/format";
+import { goalLookup } from "../../lib/goals";
 import {
   DEFAULT_APP_CONFIG,
   LEGACY_MEALS,
   MEALS,
   MEAL_LABEL,
   mealAt,
-  resolveGoals,
   type AppConfig,
   type LogEntry,
   type Meal,
@@ -125,10 +125,8 @@ export default function Logger() {
     return t;
   }, [dayEntries]);
 
-  const goals = useMemo(
-    () => resolveGoals(family.members[member], member),
-    [family.members, member],
-  );
+  // Each day of the week on screen is scored against that day's goals.
+  const goalsFor = useMemo(() => goalLookup(family, member), [family, member]);
 
   const memberName =
     family.members[member]?.name?.trim() ||
@@ -368,7 +366,8 @@ export default function Logger() {
         <GoalsPanel
           days={week}
           entries={entries ?? []}
-          goals={goals}
+          goalsFor={goalsFor}
+          noGoals="No goals are set for these days. Your coach sets them with you."
           className="mb-5"
         />
         <WeekChart days={week} entries={entries ?? []} />

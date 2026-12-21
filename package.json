@@ -24,7 +24,8 @@
     "test:categories": "esbuild scripts/categories-check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/categories-check.mjs --log-level=error && node node_modules/.cache/categories-check.mjs",
     "test:barcode": "esbuild scripts/barcode-check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/barcode-check.mjs --log-level=error && node node_modules/.cache/barcode-check.mjs",
     "test:sync": "esbuild scripts/sync-check.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/sync-check.cjs --log-level=error && node node_modules/.cache/sync-check.cjs",
-    "test": "npm run test:rules && npm run test:goals && npm run test:rank && npm run test:categories && npm run test:barcode && npm run test:sync",
+    "test:quest": "esbuild scripts/quest-check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/quest-check.mjs --log-level=error && node node_modules/.cache/quest-check.mjs",
+    "test": "npm run test:rules && npm run test:goals && npm run test:rank && npm run test:categories && npm run test:barcode && npm run test:sync && npm run test:quest",
     "test:usda": "esbuild scripts/usda-check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/usda-check.mjs --log-level=error && node node_modules/.cache/usda-check.mjs"
   },
   "dependencies": {

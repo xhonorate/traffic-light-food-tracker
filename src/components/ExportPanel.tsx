@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../lib/auth";
-import { fetchEntriesRange, subscribeFamilies } from "../lib/data";
+import { fetchEntriesRange, refreshGoals, subscribeFamilies } from "../lib/data";
 import { addDays, todayKey } from "../lib/dates";
 import {
   DAILY_SUMMARY_HEADERS,
@@ -11,7 +11,7 @@ import {
   summarise,
   type DailySummaryRow,
 } from "../lib/csv";
-import type { FamilyDoc, LogEntry } from "../lib/types";
+import { GOAL_SOURCE, questGoalsOf, type FamilyDoc, type LogEntry } from "../lib/types";
 import {
   Banner,
   Button,
@@ -54,6 +54,8 @@ export default function ExportPanel({
   const [target, setTarget] = useState<string>(familyId ?? "all");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when a download had to use saved goals because Quest did not answer.
+  const [goalsNote, setGoalsNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
     rows: number;
     families: number;
@@ -88,9 +90,40 @@ export default function ExportPanel({
       const summaryRows: DailySummaryRow[] = [];
       const detailRows: { entries: LogEntry[]; family: FamilyDoc }[] = [];
 
+      // The summary scores each day against that day's goals, and Quest is
+      // where goals live, so ask it for the latest history before building
+      // the file. If it cannot be asked, the goals already saved here are
+      // used and the panel says so; the food data is not held up.
+      let exporting = inScope;
+      if (mode === "download" && detail === "summary" && GOAL_SOURCE === "quest") {
+        let unreachable = false;
+        try {
+          const fresh = await refreshGoals(inScope.map((f) => f.id), true);
+          exporting = inScope.map((f) =>
+            fresh[f.id] ? { ...f, questGoals: { ...f.questGoals, ...fresh[f.id] } } : f,
+          );
+        } catch {
+          unreachable = true;
+        }
+        const missed = exporting.reduce(
+          (n, f) =>
+            n + (["parent", "child"] as const).filter(
+              (m) => questGoalsOf(f, m)?.status === "failed",
+            ).length,
+          0,
+        );
+        setGoalsNote(
+          unreachable
+            ? "Quest could not be reached, so the goal columns in that file use the goals last saved here. Download again shortly for up-to-date goals."
+            : missed > 0
+              ? `Quest did not answer for ${missed} ${missed === 1 ? "person" : "people"}, so their goal columns in that file use the goals last saved here.`
+              : null,
+        );
+      }
+
       // Sequential rather than parallel: a coach may hold dozens of families
       // and Firestore is happier with a steady trickle than a burst.
-      for (const f of inScope) {
+      for (const f of exporting) {
         const entries = await fetchEntriesRange(f.id, fromDate, toDate);
         summaryRows.push(...summarise(entries, f));
         detailRows.push({ entries, family: f });
@@ -144,6 +177,7 @@ export default function ExportPanel({
         />
         <div className="space-y-4 p-4">
           {error && <Banner tone="error">{error}</Banner>}
+          {goalsNote && <Banner tone="warn">{goalsNote}</Banner>}
 
           {!familyId && scope !== "family" && (
             <Field label="Families">
@@ -287,7 +321,10 @@ export default function ExportPanel({
           <p>
             The summary file starts with exactly the columns the program
             specified, so it can be imported without reshaping. Each person’s
-            current goals, and whether each day met them, follow at the end.
+            goals on that day, and whether the day met them, follow at the
+            end.
+            {GOAL_SOURCE === "quest" &&
+              " Goals are pulled from Quest each time you download, so a goal that changed part-way through shows the old figure before the change and the new one after. The goal columns are blank on days before a goal was set."}
           </p>
           <p>
             For an automated feed rather than a manual download, the same data

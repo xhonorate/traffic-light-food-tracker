@@ -4,6 +4,7 @@ import {
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { subscribeFamily, subscribeRules, touchFamily } from "../../lib/data";
+import { useGoalSync } from "../../lib/useGoalSync";
 import { DEFAULT_RULE_SET } from "../../lib/defaultRules";
 import type { FamilyDoc, MemberId, RuleSet } from "../../lib/types";
 import { CenterPage, Logo } from "../../components/Layout";
@@ -61,6 +62,11 @@ export default function FamilyApp() {
     const unsubRules = subscribeRules(setRules);
     return () => { unsubFamily(); unsubRules(); };
   }, [familyId]);
+
+  // Goals are set in Quest. Ask for the latest when the family opens the app
+  // (and when they come back to it); the answer arrives on the family record.
+  // A failure is silent here: the goals already saved keep showing.
+  useGoalSync(familyId ? [familyId] : []);
 
   const ctx = useMemo<FamilyCtx | null>(
     () => (family && member ? { family, rules, member, setMember } : null),

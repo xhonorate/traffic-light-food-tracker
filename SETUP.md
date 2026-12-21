@@ -129,6 +129,37 @@ Records without one show a **Missing Sync ID** badge and are left out of
 
 ---
 
+## Quest keys (goals)
+
+Goals are pulled from Quest (see **Goals from Quest** in the README). Each
+Firebase project needs Quest's two keys before the functions will deploy:
+the API key for *its* Quest (QA and prod differ) and the firewall key (the
+same for both).
+
+```bash
+firebase use <qa-or-prod-project>
+printf '%s' 'THE-API-KEY-FOR-THIS-QUEST' | firebase functions:secrets:set QUEST_API_KEY --data-file=-
+printf '%s' 'THE-FIREWALL-KEY' | firebase functions:secrets:set QUEST_FIREWALL_KEY --data-file=-
+npm run deploy:functions        # or deploy:qa:functions
+```
+
+Which Quest a project talks to is not a secret and is already in the repo:
+`functions/.env.traffic-light-food-tracker-qa` and
+`functions/.env.traffic-light-food-tracker` set `QUEST_BASE_URL`. A project
+with no such file talks to Quest QA.
+
+For the emulators, put `QUEST_API_KEY=...` and `QUEST_FIREWALL_KEY=...` (the
+QA values) in `functions/.secret.local`. To see how the app behaves when
+Quest is down, add `QUEST_BASE_URL=https://127.0.0.1:9` to
+`functions/.env.local` for that run; both files are gitignored.
+
+To check a deployment, open any family that has Sync IDs: under **Daily
+goals** the line beneath the boxes reads "Checked <time>". A yellow note
+there instead means Quest did not answer; `firebase functions:log --only
+syncGoals` says why.
+
+---
+
 ## Local development
 
 ```bash

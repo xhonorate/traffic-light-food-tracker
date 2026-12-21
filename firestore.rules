@@ -129,16 +129,19 @@ service cloud.firestore {
         || (isFamily() && familyId == myFamilyId())
         || coachesFamily(resource.data);
 
+      // `questGoals` is the copy of each person's goal history pulled from
+      // Quest, the source of truth for goals. Only the `syncGoals` function
+      // writes it; nobody edits it by hand.
       allow update: if
         // Admin: anything except re-keying the code or the coaches by hand.
         // Coaches are assigned through the `setFamilyCoaches` function.
         (isAdmin()
-            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt'])
+            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt', 'questGoals'])
             && memberSyncIdsUnchanged())
         // Coach: only the families they coach, and not the code or who else
         // coaches them.
         || (coachesFamily(resource.data)
-            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt'])
+            && !touched().hasAny(['code', 'coachId', 'coachIds', 'createdAt', 'questGoals'])
             && memberSyncIdsUnchanged())
         // Family: may only report that they are active.
         || (isFamily()

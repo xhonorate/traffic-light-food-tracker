@@ -6,7 +6,7 @@ import { httpsCallable } from "firebase/functions";
 import { db, functions } from "./firebase";
 import type {
   AppConfig, EntryColor, FamilyDoc, FoodFacts, HiddenFood, LogEntry, MemberGoals, MemberId,
-  QuickFood, RuleSet, UserDoc,
+  QuestGoals, QuickFood, RuleSet, UserDoc,
 } from "./types";
 import { DEFAULT_APP_CONFIG } from "./types";
 import { DEFAULT_RULE_SET, normaliseRuleSet } from "./defaultRules";
@@ -209,8 +209,10 @@ export const createFamily = httpsCallable<
     label: string;
     /** Honoured for administrators only; a coach's new family is their own. */
     coachIds?: string[];
-    parent: { name: string; goals: MemberGoals; syncId: string };
-    child: { name: string; goals: MemberGoals; syncId: string };
+    /** `goals` may be left out, as it is while goals come from Quest; the
+     *  server then stores its defaults, which nothing reads. */
+    parent: { name: string; goals?: MemberGoals; syncId: string };
+    child: { name: string; goals?: MemberGoals; syncId: string };
   },
   { familyId: string; code: string }
 >(functions, "createFamily");
@@ -244,18 +246,54 @@ export async function updateFamily(familyId: string, patch: Partial<FamilyDoc>):
 }
 
 /** Save the editable parts of a family. Written field by field so the
- *  members' Sync IDs, which only the server may change, are left alone. */
+ *  members' Sync IDs, which only the server may change, are left alone.
+ *  Goals are written only when given: while they come from Quest the form
+ *  leaves them out, and whatever is stored stays as it is. */
 export async function saveFamilyDetails(
   familyId: string,
-  v: { label: string; parent: { name: string; goals: MemberGoals }; child: { name: string; goals: MemberGoals } },
+  v: { label: string; parent: { name: string; goals?: MemberGoals }; child: { name: string; goals?: MemberGoals } },
 ): Promise<void> {
   await updateDoc(doc(db, "families", familyId), {
     label: v.label,
     "members.parent.name": v.parent.name,
-    "members.parent.goals": v.parent.goals,
     "members.child.name": v.child.name,
-    "members.child.goals": v.child.goals,
+    ...(v.parent.goals ? { "members.parent.goals": v.parent.goals } : {}),
+    ...(v.child.goals ? { "members.child.goals": v.child.goals } : {}),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Goals from Quest
+//
+// Quest is the source of truth for goals. `syncGoals` asks it for each
+// person's goal history and stores the answer on the family record
+// (`questGoals`), where the family subscriptions above pick it up.
+// ---------------------------------------------------------------------------
+
+/** What `syncGoals` returns: the copy now stored for each linked person. */
+export type SyncedGoals = Record<string, Partial<Record<MemberId, QuestGoals>>>;
+
+const syncGoals = httpsCallable<
+  { familyIds: string[]; force?: boolean },
+  { families: SyncedGoals }
+>(functions, "syncGoals");
+
+/** The server takes this many families at a time (MAX_SYNC_FAMILIES). */
+const SYNC_BATCH = 25;
+
+/**
+ * Pull goal histories from Quest for these families. The server skips anyone
+ * checked in the last minute unless `force` is set. Throws if the server
+ * could not be reached at all; a person Quest could not answer for comes back
+ * with `status: "failed"` and their last good history.
+ */
+export async function refreshGoals(familyIds: string[], force = false): Promise<SyncedGoals> {
+  const out: SyncedGoals = {};
+  for (let i = 0; i < familyIds.length; i += SYNC_BATCH) {
+    const { data } = await syncGoals({ familyIds: familyIds.slice(i, i + SYNC_BATCH), force });
+    Object.assign(out, data.families);
+  }
+  return out;
 }
 
 /** Write one member's daily goals. Coaches own this; families cannot change it. */

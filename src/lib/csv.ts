@@ -1,5 +1,5 @@
-import { kcalRange } from "./goals";
-import { resolveGoals, type FamilyMember, type LogEntry, type MemberId } from "./types";
+import { goalLookup, kcalRange, type GoalLookup } from "./goals";
+import type { FamilyDoc, LogEntry, MemberId } from "./types";
 
 /** RFC-4180 quoting: wrap in quotes when the value contains a delimiter,
  *  quote or newline, and double any embedded quotes. */
@@ -14,8 +14,9 @@ export function toCsv(headers: string[], rows: (string | number | null)[][]): st
   return "﻿" + [headers, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
-/** The per-day summary row required by the spec, plus the person's goals and
- *  whether the day met them. */
+/** The per-day summary row required by the spec, plus the person's goals on
+ *  that day and whether the day met them. A goal is null when none was set
+ *  on that day. */
 export interface DailySummaryRow {
   familyCode: string;
   memberId: MemberId;
@@ -24,22 +25,24 @@ export interface DailySummaryRow {
   red: number;
   yellow: number;
   green: number;
-  greenGoal: number;
-  redGoal: number;
-  kcalMin: number;
-  kcalMax: number;
+  greenGoal: number | null;
+  redGoal: number | null;
+  kcalMin: number | null;
+  kcalMax: number | null;
 }
 
 /** The spec's seven columns come first, unchanged, so an import that reads
- *  them by position still works; the goal columns follow. Goals are each
- *  person's current goals: the app keeps no history of them. */
+ *  them by position still works; the goal columns follow. Goals are the ones
+ *  in force on each row's date, from the person's goal history. */
 export const DAILY_SUMMARY_HEADERS = [
   "Family code", "User type", "Date", "Kcal total", "#Red", "#Yellow", "#Green",
   "Green goal (min)", "Red goal (max)", "Calorie goal min", "Calorie goal max",
   "Green goal met", "Red goal met", "Calorie goal met",
 ];
 
-const yesNo = (b: boolean) => (b ? "yes" : "no");
+/** Blank when there was no goal to meet: an empty cell reads as "not
+ *  applicable", where "no" would count the day as a miss. */
+const yesNo = (b: boolean | null) => (b === null ? "" : b ? "yes" : "no");
 
 export function dailySummaryCsv(rows: DailySummaryRow[]): string {
   return toCsv(
@@ -58,9 +61,11 @@ export function dailySummaryCsv(rows: DailySummaryRow[]): string {
       r.kcalMax,
       // The same tests as the "Goals met" panel (lib/goals.ts). Every row is
       // a day with something logged, so none is an empty day.
-      yesNo(r.green >= r.greenGoal),
-      yesNo(r.red <= r.redGoal),
-      yesNo(r.kcal !== null && r.kcal >= r.kcalMin && r.kcal <= r.kcalMax),
+      yesNo(r.greenGoal === null ? null : r.green >= r.greenGoal),
+      yesNo(r.redGoal === null ? null : r.red <= r.redGoal),
+      yesNo(r.kcalMin === null || r.kcalMax === null
+        ? null
+        : r.kcal !== null && r.kcal >= r.kcalMin && r.kcal <= r.kcalMax),
     ]),
   );
 }
@@ -72,18 +77,21 @@ export function dailySummaryCsv(rows: DailySummaryRow[]): string {
  */
 export function summarise(
   entries: LogEntry[],
-  family: { code: string; members?: Partial<Record<MemberId, FamilyMember>> },
+  family: Pick<FamilyDoc, "code" | "members" | "questGoals">,
 ): DailySummaryRow[] {
   const byKey = new Map<string, DailySummaryRow>();
+  const lookups: Partial<Record<MemberId, GoalLookup>> = {};
   for (const e of entries) {
     const key = `${e.memberId}|${e.date}`;
     let row = byKey.get(key);
     if (!row) {
-      const goals = resolveGoals(family.members?.[e.memberId], e.memberId);
-      const { min, max } = kcalRange(goals);
+      const goalsFor = (lookups[e.memberId] ??= goalLookup(family, e.memberId));
+      const goals = goalsFor(e.date);
+      const range = kcalRange(goals);
       row = {
         familyCode: family.code, memberId: e.memberId, date: e.date, kcal: null, red: 0, yellow: 0, green: 0,
-        greenGoal: goals.dailyGreen, redGoal: goals.dailyRed, kcalMin: min, kcalMax: max,
+        greenGoal: goals.green, redGoal: goals.red,
+        kcalMin: range?.min ?? null, kcalMax: range?.max ?? null,
       };
       byKey.set(key, row);
     }

@@ -59,6 +59,12 @@ export function formatShort(key: string): string {
   return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
 }
 
+/** "Aug 18, 2026" -- with the year, for dates that may be long past. */
+export function formatDate(key: string): string {
+  const d = fromDateKey(key);
+  return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
 /** "8/18" -- numeric month/day for tight mobile layouts. */
 export function formatNumeric(key: string): string {
   const d = fromDateKey(key);

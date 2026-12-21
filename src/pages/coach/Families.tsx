@@ -4,6 +4,7 @@ import { useAuth } from "../../lib/auth";
 import {
   createFamily,
   deleteFamily,
+  refreshGoals,
   regenerateCode,
   saveFamilyDetails,
   setFamilyCoaches,
@@ -12,19 +13,30 @@ import {
   subscribeFamilies,
   updateFamily,
 } from "../../lib/data";
-import { formatDateTime } from "../../lib/dates";
+import { formatDateTime, todayKey } from "../../lib/dates";
 import { initials, pluralize } from "../../lib/format";
-import { formatKcalRange } from "../../lib/goals";
+import {
+  NO_GOALS,
+  anyGoalsStale,
+  formatKcalRange,
+  goalLookup,
+  localDayGoals,
+} from "../../lib/goals";
+import { useGoalSync } from "../../lib/useGoalSync";
 import {
   CHILD_KCAL_TARGET,
+  GOAL_SOURCE,
   KCAL_BAND,
   defaultGoalsFor,
+  questGoalsOf,
   resolveGoals,
+  type DayGoals,
   type FamilyDoc,
   type MemberGoals,
   type MemberId,
   type UserDoc,
 } from "../../lib/types";
+import { STALE_GOALS_NOTE } from "../../components/QuestGoals";
 import { Layout } from "../../components/Layout";
 import {
   Badge,
@@ -82,6 +94,12 @@ export default function Families() {
       },
     );
   }, [user, isAdmin]);
+
+  // Opening the list asks Quest for every family's goals, and again whenever
+  // a family is added. They arrive on the family records.
+  const goalSync = useGoalSync(useMemo(() => (families ?? []).map((f) => f.id), [families]));
+  const goalsStale = goalSync.failed || anyGoalsStale(families ?? []);
+  const today = todayKey();
 
   // Coach accounts, by name: who each family belongs to, and the list an
   // administrator assigns from.
@@ -164,6 +182,11 @@ export default function Families() {
       {error && (
         <Banner tone="error" className="mb-3">
           {error}
+        </Banner>
+      )}
+      {goalsStale && (
+        <Banner tone="warn" className="mb-3">
+          {STALE_GOALS_NOTE}
         </Banner>
       )}
 
@@ -292,12 +315,15 @@ export default function Families() {
                       {MEMBER_IDS.some((m) => !f.members[m]?.syncId) && (
                         <Badge tone="warn">Missing Sync ID</Badge>
                       )}
+                      {MEMBER_IDS.some((m) => questGoalsOf(f, m)?.status === "unknown") && (
+                        <Badge tone="warn">Sync ID not in Quest</Badge>
+                      )}
                     </div>
                   </div>
 
                   <ul className="mt-3 space-y-2">
                     {(["parent", "child"] as const).map((m) => {
-                      const g = resolveGoals(f.members[m], m);
+                      const g = goalLookup(f, m)(today);
                       return (
                         <li key={m} className="flex items-center gap-2 text-sm">
                           <span
@@ -418,6 +444,7 @@ export function EditFamilyModal({
       onSubmit={async (v) => {
         await saveFamilyDetails(family.id, v);
         // Sync IDs go through the server, which checks they are unique.
+        let relinked = false;
         if (actsAsAdmin) {
           for (const m of MEMBER_IDS) {
             const next = v[m].syncId;
@@ -426,8 +453,14 @@ export function EditFamilyModal({
                 syncId: next,
                 target: { kind: "member", familyId: family.id, memberId: m },
               });
+              relinked = true;
             }
           }
+        }
+        // A new Sync ID is a different person in Quest: fetch their goals
+        // now rather than when the page is next opened. Best effort.
+        if (relinked && GOAL_SOURCE === "quest") {
+          void refreshGoals([family.id], true).catch(() => undefined);
         }
         // Last, because an administrator working in a coach's account
         // loses the family the moment they take that coach off it.
@@ -512,29 +545,37 @@ export function DeleteFamilyDialog({
 
 // ---------------------------------------------------------------------------
 
-/** The three daily targets at a glance: green, red, calories. Icons rather
- *  than "5G / 1R", which read as a code the viewer had to decipher. */
-function GoalSummaryChips({ goals }: { goals: MemberGoals }) {
+/** Today's three daily targets at a glance: green, red, calories. Icons
+ *  rather than "5G / 1R", which read as a code the viewer had to decipher.
+ *  A goal that is not set shows a dash; with none set, a few words instead. */
+function GoalSummaryChips({ goals }: { goals: DayGoals }) {
+  if (goals.green === null && goals.red === null && goals.kcalMin === null) {
+    return (
+      <span className="shrink-0 text-[11px] text-slate-400 dark:text-slate-500">
+        No goals yet
+      </span>
+    );
+  }
   const items = [
     {
       key: "green",
       node: <ColorMark color="green" size={11} />,
-      value: goals.dailyGreen,
-      title: `At least ${goals.dailyGreen} green foods a day`,
+      value: goals.green === null ? null : goals.green.toLocaleString(),
+      title: `At least ${goals.green} green food servings a day`,
     },
     {
       key: "red",
       node: <ColorMark color="red" size={11} />,
-      value: goals.dailyRed,
-      title: `At most ${goals.dailyRed} red foods a day`,
+      value: goals.red === null ? null : goals.red.toLocaleString(),
+      title: `At most ${goals.red} red food servings a day`,
     },
     {
       key: "kcal",
       node: (
         <FireIcon className="size-3" style={{ color: "var(--tl-yellow-ink)" }} />
       ),
-      value: goals.dailyKcal,
-      title: `${formatKcalRange(goals)} calories a day`,
+      value: goals.kcalMin === null ? null : formatKcalRange(goals.kcalMin),
+      title: "Calories a day",
     },
   ];
   return (
@@ -542,11 +583,11 @@ function GoalSummaryChips({ goals }: { goals: MemberGoals }) {
       {items.map((i) => (
         <span
           key={i.key}
-          title={i.title}
+          title={i.value === null ? "Not set" : i.title}
           className="flex items-center gap-0.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300"
         >
           {i.node}
-          {i.value.toLocaleString()}
+          {i.value ?? "–"}
         </span>
       ))}
     </span>
@@ -570,8 +611,10 @@ interface FamilyFormValues {
   /** The coaches ticked. Present only when the person at the form may choose
    *  them; left out, the server keeps (or, for a new family, decides) them. */
   coachIds?: string[];
-  parent: { name: string; goals: MemberGoals; syncId: string };
-  child: { name: string; goals: MemberGoals; syncId: string };
+  /** `goals` is left out while goals come from Quest: the form does not set
+   *  them, and whatever is stored is left alone. */
+  parent: { name: string; goals?: MemberGoals; syncId: string };
+  child: { name: string; goals?: MemberGoals; syncId: string };
 }
 
 function FamilyFormModal({
@@ -642,7 +685,20 @@ function FamilyFormModal({
 
   /** Live "1,500–1,800" under the calorie box, so the band is never a guess. */
   const kcalHint = (d: Record<string, string>) =>
-    `green ${formatKcalRange(toGoals(d))}`;
+    `green ${formatKcalRange(localDayGoals(toGoals(d)).kcalMin ?? 0)}`;
+
+  // While goals come from Quest the boxes are greyed out and hold today's
+  // goals from there: nothing on a new family, which Quest has yet to answer
+  // for.
+  const fromQuest = GOAL_SOURCE === "quest";
+  const questToday = (m: MemberId): DayGoals =>
+    initial ? goalLookup(initial, m)(todayKey()) : NO_GOALS;
+  const questValue = (m: MemberId, key: (typeof GOAL_FIELDS)[number]["key"]): string => {
+    const g = questToday(m);
+    if (key === "dailyGreen") return g.green === null ? "" : String(g.green);
+    if (key === "dailyRed") return g.red === null ? "" : String(g.red);
+    return g.kcalMin === null ? "" : formatKcalRange(g.kcalMin);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -675,12 +731,12 @@ function FamilyFormModal({
           : {}),
         parent: {
           name: parentName.trim(),
-          goals: toGoals(parentGoals),
+          ...(fromQuest ? {} : { goals: toGoals(parentGoals) }),
           syncId: parentSyncId.trim(),
         },
         child: {
           name: childName.trim(),
-          goals: toGoals(childGoals),
+          ...(fromQuest ? {} : { goals: toGoals(childGoals) }),
           syncId: childSyncId.trim(),
         },
       });
@@ -801,9 +857,30 @@ function FamilyFormModal({
               </div>
               <p className="mt-3 mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
                 Daily goals
+                {fromQuest && <span className="font-normal"> · set in Quest</span>}
               </p>
               <div className="grid grid-cols-3 gap-2">
                 {GOAL_FIELDS.map((g) => {
+                  if (fromQuest) {
+                    return (
+                      <Field
+                        key={g.key}
+                        label={g.label}
+                        hint={g.key === "dailyKcal" ? "a day" : g.hint}
+                      >
+                        <Input
+                          value={questValue(m.key, g.key)}
+                          placeholder="–"
+                          disabled
+                          readOnly
+                          title="Goals are set in Quest"
+                          // The range is longer than a single number; the
+                          // smaller type fits it, at the same box height.
+                          className={g.key === "dailyKcal" ? "px-2 text-xs leading-6" : undefined}
+                        />
+                      </Field>
+                    );
+                  }
                   // The child's calorie target is fixed by the program.
                   const locked = g.key === "dailyKcal" && m.key === "child";
                   return (
@@ -837,6 +914,13 @@ function FamilyFormModal({
                   );
                 })}
               </div>
+              {fromQuest && (
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  {initial
+                    ? "Today’s goals from Quest. Change them there."
+                    : "Goals come from Quest once the Sync ID is linked."}
+                </p>
+              )}
             </fieldset>
           ))}
           {hasSide && (

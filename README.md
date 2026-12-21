@@ -24,7 +24,7 @@ The project is created and hosted, but a few steps still need a human —
 | Log and edit foods   | ✅               | via "open as"               | via "open as"               |
 | Manage families      |                  | ✅ their own                | ✅ all                      |
 | Assign coaches to families |            |                             | ✅                          |
-| Set daily goals      |                  | ✅                          | ✅                          |
+| Set daily goals      |                  | in Quest, not here          | in Quest, not here          |
 | Manage coaches       |                  |                             | ✅                          |
 | Edit the color rules |                  |                             | ✅                          |
 | Export CSV           |                  | ✅ their own                | ✅ all                      |
@@ -197,6 +197,7 @@ families/{familyId}
   ├── code, coachIds[], label, active, lastActiveAt
   ├── members.parent  { name, goals, syncId }
   ├── members.child   { name, goals, syncId }
+  ├── questGoals.parent / .child          goal history from Quest; server-only
   ├── entries/{id}                        one logged food, with its time of day
   └── quickFoods/{id}                     frequently used foods, each person's last color
 ```
@@ -217,25 +218,30 @@ seven bars in the graph, per the spec.
 
 ### Daily goals
 
-A coach sets three targets per person — separately for the parent and the
-child:
+Each person has three daily goals — separately for the parent and the child:
 
-| Goal              | Direction                      |
-| ----------------- | ------------------------------ |
-| Green foods a day | **at least** this many         |
-| Red foods a day   | **at most** this many          |
-| Calories a day    | **within 150** of the target   |
+| Goal                      | Direction                                  |
+| ------------------------- | ------------------------------------------ |
+| Green food servings a day | **at least** this many                     |
+| Red food servings a day   | **at most** this many                      |
+| Calories a day            | **within a 300-calorie range**             |
 
-Calories are a band, not a ceiling: too few misses the goal just as too many
+Calories are a range, not a ceiling: too few misses the goal just as too many
 does, and a miss either side is red, never amber.
 
-|        | Calorie target                  | Green band  |
-| ------ | ------------------------------- | ----------- |
-| Parent | 1650 by default, coach-editable | target ±150 |
-| Child  | 1350, **fixed by the program**  | 1200–1500   |
+**Quest is the source of truth for goals** (the Together for Health study).
+Nobody sets them in this app: the goal boxes are shown greyed out, holding
+what Quest says. The app pulls each person's whole goal history from Quest
+whenever it is needed and scores **each day against the goals in force on
+that day**. See [Goals from Quest](#goals-from-quest) for how.
 
-The child's figure is enforced in `resolveGoals()`, so whatever an older family
-record stores is ignored, and the coach's calorie box is disabled for the child.
+- A row of the history applies from its date until the next row.
+- A goal a row leaves blank carries on from the row before.
+- A day before a goal was first set has no goal: it is neither met nor
+  missed, shows as a blank cell, and is left out of every count.
+- Quest sends the bottom of the calorie range (`calorieMinimum`); the top is
+  300 above it, so 1500 means 1500–1800. This goes for the child too: the
+  child's range is whatever Quest sends, no longer a fixed 1200–1500.
 
 The family dashboard and the coach's family view both show, per goal, how many
 of the last 7 days it was met, with a seven-cell strip showing _which_ days.
@@ -248,12 +254,18 @@ and pinned by `npm run test:goals`:
   not using the app above using it honestly. Unlogged days render as a dash,
   not a cross.
 - **A day whose foods have unknown calories fails the calorie goal**, rather
-  than passing a band it was never measured against.
+  than passing a range it was never measured against.
 
-Goals replaced the original weekly red-food budget. Families created before
-the change are read through `resolveGoals()`, which spreads their old weekly
-figure across the week rather than discarding it, so nothing breaks and no
-coach has to re-enter targets.
+#### Goals kept in this app (switched off)
+
+Before Quest, a coach typed the three goals into this app, one current set
+per person. That is still here for a study that does not use Quest: set
+`GOAL_SOURCE` to `"local"` in [src/lib/types.ts](src/lib/types.ts) and the
+goal boxes become editable again, nothing is pulled from Quest, and every day
+is scored against the one stored set (`members.*.goals`, read through
+`resolveGoals()`). In that mode the calorie goal is a target ±150, the parent's
+defaults to 1650 and the child's is fixed at 1350 (1200–1500). While
+`GOAL_SOURCE` is `"quest"` the stored goals are kept but not read.
 
 ---
 
@@ -277,6 +289,11 @@ client-writable document, so a client cannot promote itself.
   own family document.
 - The USDA API key stays server-side in a Cloud Functions secret. A key in the
   browser bundle would be scraped and its quota burned.
+- The Quest keys stay server-side in the same way. The browser never talks to
+  Quest: it asks the `syncGoals` function, which checks the caller may see
+  each family before asking Quest about it. The copy of the goals kept on a
+  family record (`questGoals`) is written only by that function; the rules
+  refuse it from every client, administrators included.
 - `claimFirstAdmin` refuses once any admin exists, so the bootstrap cannot be
   replayed to escalate.
 - **Every role is signed out after 30 minutes without interaction**, with a
@@ -328,9 +345,14 @@ Green goal (min), Red goal (max), Calorie goal min, Calorie goal max,
 Green goal met, Red goal met, Calorie goal met
 ```
 
-The goals are each person's **current** goals: the app keeps no history of
-them, so a goal changed partway through shows its new value on earlier days
-too. The "met" columns use the same tests as the Goals met panel.
+The goal columns hold the goals **in force on that row's date**. Goals are
+pulled from Quest at the moment of each download, so a goal changed partway
+through shows the old figure before the change and the new one after. On a
+day before a goal was set, its goal and "met" cells are blank rather than
+"no". The "met" columns use the same tests as the Goals met panel.
+
+If Quest cannot be reached, the file is still produced from the goals last
+saved here, and the export page says so.
 
 The **detailed** export adds one row per logged food, in the same shape the
 original traffic-light logger produced so files from either tool feed the same
@@ -446,6 +468,57 @@ two systems. Email and names are never used for matching.
   IDs but cannot change them.
 - Deleting a coach or family frees their Sync IDs.
 
+### Goals from Quest
+
+Quest holds each person's goals. This app asks for them, by Sync ID, at the
+moment it needs them:
+
+```
+GET {QUEST_BASE_URL}/api/tfh/goals/{syncId}
+X-API-Key: <QUEST_API_KEY>
+cccisd-bypass-firewall: <QUEST_FIREWALL_KEY>
+
+{ "errorMessage": null, "syncId": "…",
+  "goals": { "2026-07-30": { "green": 10, "red": 3, "calorieMinimum": 1900 },
+             "2026-08-06": { "green": 8, "red": null, "calorieMinimum": 1800 } } }
+```
+
+`goals` is an empty list when nothing is set yet, and an unknown Sync ID
+answers 404.
+
+- **When.** Opening the coach overview, the family list, a family's page or
+  the family's own logger pulls goals for the families on screen, as does
+  coming back to a tab left open for five minutes. A summary CSV download and
+  the **Refresh from Quest** button always pull. Otherwise a person checked in
+  the last minute is not asked about again.
+- **How.** The browser calls the `syncGoals` function
+  ([functions/src/index.ts](functions/src/index.ts)), which asks Quest
+  ([functions/src/quest.ts](functions/src/quest.ts)) and stores the answer on
+  the family record as `questGoals.{parent|child}`: the rows as Quest sent
+  them, the Sync ID they were pulled for, and when. Screens read that copy
+  through `goalLookup()` in [src/lib/goals.ts](src/lib/goals.ts).
+- **When Quest does not answer.** The last good copy stays in use, and the
+  coach's pages and the export say the goals may be out of date. An answer
+  that does not read cleanly (a date or a number that makes no sense) is
+  treated the same way rather than guessed at.
+- **Unknown or missing Sync ID.** A person Quest has no account for shows a
+  **Sync ID not in Quest** badge and has no goals. So does a person with no
+  Sync ID. After an administrator changes a Sync ID, the copy pulled for the
+  old one is ignored.
+
+Each Firebase project talks to its own Quest:
+
+| Firebase project | Quest | Set in |
+|---|---|---|
+| `traffic-light-food-tracker-qa` | `https://qa.ryse.quest4data.com` | `functions/.env.traffic-light-food-tracker-qa` |
+| `traffic-light-food-tracker` (prod) | `https://app.ryse.wustl.edu` | `functions/.env.traffic-light-food-tracker` |
+
+The two keys are Cloud Functions secrets, set per project (see
+[SETUP.md](SETUP.md)); the API key differs between QA and prod, the firewall
+key does not. The emulators, and any project without its own file, talk to
+Quest QA. `npm run test:quest` checks the client against answers copied from
+Quest QA, without calling it.
+
 ### API
 
 Base URL: `https://<project>.web.app/api`. Every request needs the
@@ -549,7 +622,8 @@ npm run build            # typecheck + production build
 npm run typecheck        # types only
 npm test                 # the suites below
 npm run test:rules       # the engine against the client's worked examples
-npm run test:goals       # daily-goal evaluation semantics
+npm run test:goals       # daily-goal evaluation and goal history
+npm run test:quest       # reading Quest's goal answers; no network
 npm run test:rank        # USDA search-result ranking
 npm run test:categories  # food categories and the rule editor's list
 npm run test:barcode     # barcode decoding from camera-like frames
