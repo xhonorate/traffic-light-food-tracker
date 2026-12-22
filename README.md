@@ -130,6 +130,20 @@ as a pepper; and a food tagged both fruit and vegetable, as USDA's
 "Pre-Packaged Fruit & Vegetables" category does, is fruit when its name is a
 fruit (step 14), so packaged watermelon is no longer green.
 
+A run of every generic USDA food through the engine (`npm run audit:foods`,
+December 2026) found more to copy into the prototype. Words that belong to
+another group no longer decide it: Swiss chard is not cheese, oyster mushrooms
+and scallop squash are not seafood, beet greens are not beets, "danish" cabbage
+is not a pastry, "Flor de Mayo" beans are not mayonnaise, and ham "with natural
+juices" is not juice. Survey (FNDDS) foods are read by their own categories:
+"Coffee", "Tea" and "Tap water" are drinks, so plain coffee, tea and water get
+no color instead of no group; "Chicken, whole pieces" is meat, so wings with hot
+sauce are not judged as a tablespoon of sauce; and when no word settles the
+group, the category does (`CATEGORY_GROUPS`: "Cakes and pies" is a sweet,
+"Liver and organ meats" is meat). Two calls are this app's, not the guide's: a
+plain latte or cappuccino is judged as milk, and infant formula gets no group.
+`npm run test:rules` pins each of these.
+
 Admins can hide individual USDA results from every family's search under
 **Rules → Hidden foods** (`config/hiddenFoods`); `searchFoods` drops them
 before ranking. The engine itself
@@ -627,6 +641,8 @@ npm run test:quest       # reading Quest's goal answers; no network
 npm run test:rank        # USDA search-result ranking
 npm run test:categories  # food categories and the rule editor's list
 npm run test:barcode     # barcode decoding from camera-like frames
+npm run audit:foods      # every generic USDA food through the engine; CSVs in reports/
+npm run audit:branded    # the same, plus all ~434,000 branded products (a few minutes)
 npm run deploy           # build and deploy everything
 npm run deploy:hosting   # site only
 npm run deploy:rules     # Firestore rules and indexes only

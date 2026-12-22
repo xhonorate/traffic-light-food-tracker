@@ -85,6 +85,49 @@ check("Diet Coke With Lime Flavor (Soda) is red", verdict(usda("Diet Coke With L
 check("Diet Coke as a ready-to-drink beverage is red",
   verdict(usda("Diet Coke Bottle, 12 fl oz", "Non Alcoholic Beverages - Ready to Drink", 0, 0, branded))[1], "red");
 // Packaged fruit filed under "Pre-Packaged Fruit & Vegetables" was read as a vegetable, and green.
+// --- Food audit, December 2026 (npm run audit:foods): every generic USDA food run through ------
+// A word in the name read as another group.
+const gc = (f: FoodFacts) => verdict(f).slice(0, 2);
+check("Swiss chard is a vegetable, not Swiss cheese", gc(usda("Chard, swiss, raw", "Vegetables and Vegetable Products", 19, 1.1)), ["veg", "green"]);
+check("Swiss cheese is still cheese", gc(usda("Cheese, swiss", "Dairy and Egg Products", 393, 0)), ["cheese", "red"]);
+check("oyster mushrooms are a vegetable, not oysters", gc(usda("Mushrooms, oyster, raw", "Vegetables and Vegetable Products", 33, 1.1)), ["veg", "green"]);
+check("oysters are still seafood", gc(usda("Mollusks, oyster, eastern, wild, raw", "Finfish and Shellfish Products", 51)), ["meat", "yellow"]);
+check("scallop squash is a vegetable", gc(usda("Squash, summer, scallop, raw", "Vegetables and Vegetable Products", 18, 1)), ["veg", "green"]);
+check("beet greens are leafy greens, not beets", gc(usda("Beet greens, raw", "Vegetables and Vegetable Products", 22, 0.5)), ["veg", "green"]);
+check("danish cabbage is not a danish", gc(usda("Cabbage, common (danish, domestic, and pointed types), freshly harvest, raw", "Vegetables and Vegetable Products", 24, 3)), ["veg", "green"]);
+check("pumpkin pie is still pie", gc(usda("Pie, pumpkin", "Cakes and pies", 204, 13)), ["sweets", "red"]);
+check("edible-podded peas are pea pods", gc(usda("Peas, edible-podded, raw", "Vegetables and Vegetable Products", 42, 4)), ["veg", "green"]);
+check("stir fry vegetables are not fries", gc(usda("Asian stir fry vegetables, cooked, no added fat", "Other vegetables and combinations", 30, 2)), ["veg", "green"]);
+check("Flor de Mayo beans are not mayo", verdict(usda("Beans, Dry, Flor de Mayo (0% moisture)", "Legumes and Legume Products", 340))[0], "protein");
+check("ham with natural juices is ham, not juice", verdict(usda("Pork, cured, ham with natural juices, slice, boneless, separable lean only, unheated", "Pork Products", 124))[0], "meat");
+check("honey ham is ham", verdict(usda("Ham, honey, smoked, cooked", "Sausages and Luncheon Meats", 122))[0], "meat");
+check("canned chicken with broth is chicken, not 1 cup of broth", gc(usda("Chicken, canned, meat only, with broth", "Poultry Products", 165)), ["meat", "yellow"]);
+check("chicken wings with hot sauce are chicken, not 1 Tbsp of sauce", verdict(usda("Chicken \"wings\" with hot sauce, from other sources", "Chicken, whole pieces", 267))[0], "meat");
+check("pancake syrup is a sweet, not a grain", gc(usda("Syrups, table blends, pancake", "Sweets", 234, 33)), ["sweets", "red"]);
+check("carrot juice is vegetable juice", verdict(usda("Carrot juice, canned", "Vegetables and Vegetable Products", 40, 3.9))[0], "veg");
+check("bean sprouts are a vegetable", verdict(usda("Bean sprouts, raw", "Other vegetables and combinations", 30, 4))[0], "veg");
+check("Irish soda bread is bread, not soda", verdict(usda("Bread, Irish soda", "Biscuits, muffins, quick breads", 290, 15))[0], "grain");
+check("red wine vinegar is not wine", verdict(usda("Vinegar, red wine", "Spices and Herbs", 19, 0))[1], "none");
+check("baked beans with pork are beans", verdict(usda("Beans, baked, canned, with pork", "Legumes and Legume Products", 106))[0], "protein");
+check("an omelet with cheese is a combination food", verdict(usda("Egg omelet or scrambled egg, with cheese, made with oil", "Eggs and omelets", 199))[0], "combo");
+// Survey (FNDDS) drinks are filed under "Coffee", "Tea", "Tap water", which never say "beverages".
+check("tap water (FNDDS) has no color", verdict(usda("Water, tap", "Tap water", 0, 0))[1], "none");
+check("brewed coffee (FNDDS) has no color", verdict(usda("Coffee, brewed", "Coffee", 1, 0))[1], "none");
+check("espresso (FNDDS) has no color", verdict(usda("Coffee, espresso", "Coffee", 9, 0))[1], "none");
+check("hot black tea (FNDDS) has no color", verdict(usda("Tea, hot, leaf, black", "Tea", 1, 0))[1], "none");
+check("green tea is not a green vegetable", verdict(usda("Tea, hot, leaf, green", "Tea", 1, 0))[1], "none");
+check("coffee with a low calorie sweetener is red", verdict(usda("Coffee, pre-sweetened with low calorie sweetener", "Coffee", 2, 0))[1], "red");
+check("a plain latte is judged as milk", gc(usda("Coffee, Latte, nonfat", "Coffee", 35, 5)), ["dairy", "yellow"]);
+check("a cocktail is red, whatever its name (Cape Cod is not cod)", gc(usda("Cape Cod", "Liquor and cocktails", 90, 6)), ["sweets", "red"]);
+// No word decides these, so USDA's own (FNDDS) category does.
+check("baklava, by its category", gc(usda("Baklava", "Cakes and pies", 428, 25)), ["sweets", "red"]);
+check("sweetbreads, by their category", verdict(usda("Sweetbreads", "Liver and organ meats", 200))[0], "meat");
+check("cornbread, by its category", verdict(usda("Cornbread, made from home recipe", "Biscuits, muffins, quick breads", 330))[0], "grain");
+check("a fast-food cheeseburger is a combination food", verdict(usda("Cheeseburger, from fast food, 1 small patty", "Burgers", 266))[0], "combo");
+check("nutmeg is a spice", verdict(usda("Spices, nutmeg, ground", "Spices and Herbs", 525, 3))[1], "none");
+// Infant formula is outside the guide; stray words must not place it.
+check("infant formula gets no group", verdict(usda("Infant formula, store brand, advantage or tender, powder, made with tap water", "Formula, prepared from powder", 66)), [null, null, null]);
+
 check("packaged watermelon is fruit, not a green vegetable",
   verdict(usda("Watermelon", "Pre-Packaged Fruit & Vegetables", 30, 6, { dataType: "Branded" })), ["fruit", "yellow", 27]);
 check("packaged strawberries are fruit",

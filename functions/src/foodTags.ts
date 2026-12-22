@@ -92,6 +92,9 @@ export function fdcCatsToTags(f: { foodCategory?: unknown; description?: unknown
   // Branded drink categories: "Soda", "Fruit & Vegetable Juice, Nectars & Fruit Drinks", "Sport Drinks".
   // A product filed there is a drink whatever its name says ("Diet Dr Pepper" is not a pepper).
   const drinkCat = /\b(soda|sodas|soft drinks?|drinks|nectars)\b/.test(cat);
+  // Survey (FNDDS) files drinks under WWEIA categories that never say "beverages": "Coffee", "Tea",
+  // "Tap water", "Beer". Without this, "Water, tap" and "Coffee, brewed" got no group at all.
+  const surveyDrinkCat = /^(coffee|tea|beer|wine|liquor and cocktails|tap water|bottled water|baby water|enhanced water|flavored or carbonated water)$/.test(cat);
   if (cat.includes("vegetable") && !drinkCat) tags.push("vegetables");
   if (cat.includes("fruit")) {
     // "Pineapple, canned, juice pack" and "in 100% juice" name the liquid the fruit is
@@ -108,10 +111,11 @@ export function fdcCatsToTags(f: { foodCategory?: unknown; description?: unknown
   if (cat.includes("cereal") && !cat.includes("cereal grains")) tags.push("breakfast-cereals");
   if (cat.includes("cereal grains") || cat.includes("pasta")) tags.push("cereals");
   if (cat.includes("nut and seed")) tags.push("nuts");
-  if (cat.includes("beverages") || cat.includes("alcoholic") || drinkCat) { tags.push("beverages"); isBeverage = true; }
-  // Club soda is carbonated water, so it must not read as a soda
+  if (cat.includes("beverages") || cat.includes("alcoholic") || drinkCat || surveyDrinkCat) { tags.push("beverages"); isBeverage = true; }
+  // Club soda is carbonated water, so it must not read as a soda; nor is soda bread or baking soda
   if (/\b(club soda|soda water|seltzer|sparkling water)\b/.test(desc)) { tags.push("beverages", "carbonated-waters"); isBeverage = true; }
-  else if (/\b(soda|sodas|cola|colas|soft drinks?|energy drinks?)\b/.test(desc) || /\b(soda|sodas|soft drinks?)\b/.test(cat)) { tags.push("beverages", "sodas"); isBeverage = true; }
+  else if ((/\b(soda|sodas|cola|colas|soft drinks?|energy drinks?)\b/.test(desc) && !/\b(soda bread|irish soda|baking soda)\b/.test(desc)) ||
+           /\b(soda|sodas|soft drinks?)\b/.test(cat)) { tags.push("beverages", "sodas"); isBeverage = true; }
   if ((cat.includes("dairy") || cat.includes("beverages")) && desc.includes("milk") && !cat.includes("sweets")) {
     tags.push("beverages", "milks"); isBeverage = true;
     if (/skim|nonfat|non-fat|fat.free/.test(desc)) tags.push("skimmed-milks");
@@ -120,7 +124,7 @@ export function fdcCatsToTags(f: { foodCategory?: unknown; description?: unknown
   if (desc.includes("yogurt") || desc.includes("yoghurt")) { tags.push("yogurts"); isBeverage = false; }
   if (desc.includes("fried") && !desc.includes("stir")) tags.push("fried-food");
   // "Oatmeal, cooked with water" and "tuna, packed in water" are not water
-  if (/\bwater\b/.test(desc) && !/\b(with|in) (tap |spring )?water\b/.test(desc) && (cat.includes("beverages") || !cat)) { tags.push("waters"); isBeverage = true; }
+  if (/\bwater\b/.test(desc) && !/\b(with|in) (tap |spring )?water\b/.test(desc) && (cat.includes("beverages") || surveyDrinkCat || !cat)) { tags.push("waters"); isBeverage = true; }
   if (!isBeverage && !tags.some((t) => t === "fruits" || t === "vegetables")) {
     const kind = fdcProduceKind(f.description, f.foodCategory);
     if (kind === "fruit") tags.push("fruits");

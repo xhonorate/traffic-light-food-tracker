@@ -3,7 +3,7 @@ import type { FamilyDoc, LogEntry, MemberId } from "./types";
 
 /** RFC-4180 quoting: wrap in quotes when the value contains a delimiter,
  *  quote or newline, and double any embedded quotes. */
-function cell(v: string | number | null | undefined): string {
+export function cell(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return "";
   const s = String(v);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
