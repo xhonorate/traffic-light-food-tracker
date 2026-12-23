@@ -276,40 +276,45 @@ export function resolveGoals(member: FamilyMember | undefined, memberId: MemberI
 }
 
 /**
- * When in the day a food was eaten: one of five time-of-day buckets. These
- * replaced the four meals (December 2026) so the log records roughly when
- * food was eaten rather than which meal button was tapped. The field is still
- * called `meal` on stored entries.
+ * When in the day a food was eaten: one of six four-hour time-of-day
+ * buckets, starting at midnight. These replaced the four meals (December
+ * 2026) so the log records roughly when food was eaten rather than which meal
+ * button was tapped. The field is still called `meal` on stored entries.
+ *
+ * Morning, afternoon and evening kept their stored values from the first,
+ * five-bucket version, whose hours were close (5–11 am, 2–5 pm, 5–9 pm), so
+ * those entries simply read under the new hours. Its midday and late had no
+ * close match and are legacy.
  */
-export type Meal = "morning" | "midday" | "afternoon" | "evening" | "late";
+export type Meal = "overnight" | "early" | "morning" | "afternoon" | "evening" | "night";
 
-/** The meals entries were filed under before the buckets. Still readable on
- *  old entries; never written by this version. */
-export type LegacyMeal = "breakfast" | "lunch" | "dinner" | "snack";
+/** Values entries were filed under by earlier versions: the four meals, then
+ *  the five-bucket midday and late. Still readable on old entries; never
+ *  written by this version. */
+export type LegacyMeal = "midday" | "late" | "breakfast" | "lunch" | "dinner" | "snack";
 
+/** In clock order; `mealAt` relies on each covering the next four hours. */
 export const MEALS: { value: Meal; label: string; hours: string }[] = [
-  { value: "morning", label: "Morning", hours: "5–11 am" },
-  { value: "midday", label: "Midday", hours: "11 am–2 pm" },
-  { value: "afternoon", label: "Afternoon", hours: "2–5 pm" },
-  { value: "evening", label: "Evening", hours: "5–9 pm" },
-  { value: "late", label: "Late", hours: "after 9 pm" },
+  { value: "overnight", label: "Overnight", hours: "12–4 am" },
+  { value: "early", label: "Early", hours: "4–8 am" },
+  { value: "morning", label: "Morning", hours: "8 am–12 pm" },
+  { value: "afternoon", label: "Afternoon", hours: "12–4 pm" },
+  { value: "evening", label: "Evening", hours: "4–8 pm" },
+  { value: "night", label: "Night", hours: "8 pm–12 am" },
 ];
 
-export const LEGACY_MEALS: LegacyMeal[] = ["breakfast", "lunch", "dinner", "snack"];
+export const LEGACY_MEALS: LegacyMeal[] = ["midday", "late", "breakfast", "lunch", "dinner", "snack"];
 
 export const MEAL_LABEL: Record<Meal | LegacyMeal, string> = {
-  morning: "Morning", midday: "Midday", afternoon: "Afternoon", evening: "Evening", late: "Late",
+  overnight: "Overnight", early: "Early", morning: "Morning",
+  afternoon: "Afternoon", evening: "Evening", night: "Night",
+  midday: "Midday", late: "Late",
   breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack",
 };
 
 /** The bucket a clock time falls in, for a sensible default. */
 export function mealAt(date: Date): Meal {
-  const h = date.getHours();
-  if (h >= 5 && h < 11) return "morning";
-  if (h >= 11 && h < 14) return "midday";
-  if (h >= 14 && h < 17) return "afternoon";
-  if (h >= 17 && h < 21) return "evening";
-  return "late";
+  return MEALS[Math.floor(date.getHours() / 4)].value;
 }
 
 export interface FamilyDoc {

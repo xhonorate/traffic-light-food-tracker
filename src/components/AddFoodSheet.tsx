@@ -57,11 +57,12 @@ export interface AddFoodPayload {
 }
 
 const FIND_TITLE: Record<Meal, string> = {
+  overnight: "Add an overnight food",
+  early: "Add an early-morning food",
   morning: "Add a morning food",
-  midday: "Add a midday food",
   afternoon: "Add an afternoon food",
   evening: "Add an evening food",
-  late: "Add a late-night food",
+  night: "Add a nighttime food",
 };
 
 export default function AddFoodSheet({
@@ -768,7 +769,8 @@ function DetailStep({
   );
 }
 
-/** Which time of day: the five buckets, the selected one filled in its shade. */
+/** Which time of day: the six buckets in two rows of three, the selected one
+ *  filled in its color. Six across would truncate the labels in a sheet. */
 export function MealPicker({
   meal,
   setMeal,
@@ -783,7 +785,7 @@ export function MealPicker({
       <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
         {label}
       </span>
-      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+      <div className="grid grid-cols-3 gap-1.5">
         {MEALS.map((m) => (
           <button
             key={m.value}
@@ -794,7 +796,7 @@ export function MealPicker({
             className={cx(
               "tap flex min-w-0 flex-col items-center justify-center rounded-lg border px-1 py-1.5 text-sm font-medium transition",
               meal === m.value
-                ? cx("border-transparent font-semibold shadow-sm", MEAL_STYLE[m.value].fill)
+                ? cx("border-transparent font-semibold shadow-sm", MEAL_STYLE[m.value].selected)
                 : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
             )}
           >

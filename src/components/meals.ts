@@ -1,38 +1,50 @@
 import type { LegacyMeal, Meal } from "../lib/types";
 
 /**
- * One shade of the brand green per time of day, light to dark from morning
- * to late, so the five read as a set yet each is recognisable where it
- * reappears -- the add buttons, the picker and the log headings.
+ * Soft tints, one per time of day: a pale fill with dark text and a thin
+ * edge in the same hue (`fill`, the add buttons), the same with a thicker
+ * accent ring when picked (`selected`, the picker), and the accent alone for
+ * the log headings (`dot`). The colors live in index.css (`--tod-*`), which
+ * switches them for dark mode.
  *
- * Text flips from dark to white past the middle of the ramp to stay readable.
- *
- * The four retired meals keep a grey heading dot, so an older day reads as
- * its own thing rather than borrowing a time of day's color.
+ * Retired values keep a grey heading dot, so an older day reads as its own
+ * thing rather than borrowing a time of day's color.
  */
-export const MEAL_STYLE: Record<Meal | LegacyMeal, { fill: string; dot: string }> = {
-  morning: {
-    fill: "bg-linear-to-br from-brand-200 to-brand-300 text-brand-950",
-    dot: "bg-brand-200",
+export const MEAL_STYLE: Record<Meal | LegacyMeal, { fill: string; selected: string; dot: string }> = {
+  overnight: {
+    fill: "bg-(--tod-overnight-bg) text-(color:--tod-overnight-ink) ring-1 ring-inset ring-(color:--tod-overnight-edge)",
+    selected: "bg-(--tod-overnight-bg) text-(color:--tod-overnight-ink) ring-2 ring-inset ring-(color:--tod-overnight-accent)",
+    dot: "bg-(--tod-overnight-accent)",
   },
-  midday: {
-    fill: "bg-linear-to-br from-brand-300 to-brand-400 text-brand-950",
-    dot: "bg-brand-300",
+  early: {
+    fill: "bg-(--tod-early-bg) text-(color:--tod-early-ink) ring-1 ring-inset ring-(color:--tod-early-edge)",
+    selected: "bg-(--tod-early-bg) text-(color:--tod-early-ink) ring-2 ring-inset ring-(color:--tod-early-accent)",
+    dot: "bg-(--tod-early-accent)",
+  },
+  morning: {
+    fill: "bg-(--tod-morning-bg) text-(color:--tod-morning-ink) ring-1 ring-inset ring-(color:--tod-morning-edge)",
+    selected: "bg-(--tod-morning-bg) text-(color:--tod-morning-ink) ring-2 ring-inset ring-(color:--tod-morning-accent)",
+    dot: "bg-(--tod-morning-accent)",
   },
   afternoon: {
-    fill: "bg-linear-to-br from-brand-400 to-brand-500 text-brand-950",
-    dot: "bg-brand-500",
+    fill: "bg-(--tod-afternoon-bg) text-(color:--tod-afternoon-ink) ring-1 ring-inset ring-(color:--tod-afternoon-edge)",
+    selected: "bg-(--tod-afternoon-bg) text-(color:--tod-afternoon-ink) ring-2 ring-inset ring-(color:--tod-afternoon-accent)",
+    dot: "bg-(--tod-afternoon-accent)",
   },
   evening: {
-    fill: "bg-linear-to-br from-brand-600 to-brand-700 text-white",
-    dot: "bg-brand-700",
+    fill: "bg-(--tod-evening-bg) text-(color:--tod-evening-ink) ring-1 ring-inset ring-(color:--tod-evening-edge)",
+    selected: "bg-(--tod-evening-bg) text-(color:--tod-evening-ink) ring-2 ring-inset ring-(color:--tod-evening-accent)",
+    dot: "bg-(--tod-evening-accent)",
   },
-  late: {
-    fill: "bg-linear-to-br from-brand-800 to-brand-950 text-white",
-    dot: "bg-brand-900",
+  night: {
+    fill: "bg-(--tod-night-bg) text-(color:--tod-night-ink) ring-1 ring-inset ring-(color:--tod-night-edge)",
+    selected: "bg-(--tod-night-bg) text-(color:--tod-night-ink) ring-2 ring-inset ring-(color:--tod-night-accent)",
+    dot: "bg-(--tod-night-accent)",
   },
-  breakfast: { fill: "", dot: "bg-slate-300 dark:bg-slate-600" },
-  lunch: { fill: "", dot: "bg-slate-400 dark:bg-slate-500" },
-  dinner: { fill: "", dot: "bg-slate-500 dark:bg-slate-400" },
-  snack: { fill: "", dot: "bg-slate-600 dark:bg-slate-300" },
+  midday: { fill: "", selected: "", dot: "bg-slate-300 dark:bg-slate-600" },
+  late: { fill: "", selected: "", dot: "bg-slate-600 dark:bg-slate-300" },
+  breakfast: { fill: "", selected: "", dot: "bg-slate-300 dark:bg-slate-600" },
+  lunch: { fill: "", selected: "", dot: "bg-slate-400 dark:bg-slate-500" },
+  dinner: { fill: "", selected: "", dot: "bg-slate-500 dark:bg-slate-400" },
+  snack: { fill: "", selected: "", dot: "bg-slate-600 dark:bg-slate-300" },
 };

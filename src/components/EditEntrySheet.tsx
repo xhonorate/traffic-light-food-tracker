@@ -53,8 +53,8 @@ export default function EditEntrySheet({
   useEffect(() => {
     if (!entry) return;
     setServings(entry.servings);
-    // An entry from before the time-of-day buckets shows its old meal and
-    // keeps it unless a bucket is picked.
+    // An entry filed under a retired value (a meal, or the five-bucket
+    // midday or late) shows it and keeps it unless a bucket is picked.
     setMeal(entry.meal && !(LEGACY_MEALS as string[]).includes(entry.meal) ? (entry.meal as Meal) : null);
     setColor(entry.color);
     setChallenge(null);
@@ -123,7 +123,7 @@ export default function EditEntrySheet({
         <MealPicker meal={meal} setMeal={setMeal} />
         {legacyMeal && !meal && (
           <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">
-            Logged under {MEAL_LABEL[legacyMeal]}, before times of day. Pick one to move it.
+            Logged under {MEAL_LABEL[legacyMeal]}, which is no longer offered. Pick a time of day to move it.
           </p>
         )}
 

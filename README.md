@@ -379,8 +379,11 @@ kcal, fat_g, sugars_g, protein_g, meal, custom
 
 `meal` and `custom` were added after the original format, at the end so its
 columns keep their places. `meal` is the time of day the food was logged
-under (`morning`, `midday`, `afternoon`, `evening`, `late`), or on entries
-from before those existed the meal (`breakfast`, `lunch`, `dinner`, `snack`).
+under, in four-hour slots from midnight (`overnight` 12–4 am, `early`
+4–8 am, `morning` 8 am–12 pm, `afternoon` 12–4 pm, `evening` 4–8 pm, `night`
+8 pm–12 am). Older entries may carry a retired value: `midday` or `late` from
+the earlier five-slot version, or before that the meal (`breakfast`, `lunch`,
+`dinner`, `snack`).
 `custom` is `yes` when the family typed the food in themselves. `time` is when
 the food was logged, not when it was eaten.
 

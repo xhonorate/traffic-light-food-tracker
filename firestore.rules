@@ -174,10 +174,12 @@ service cloud.firestore {
           && request.resource.data.name is string
           && request.resource.data.name.size() <= 300
           // Optional: entries logged before meals existed have none. The
-          // time-of-day buckets replaced the four meals; the old values stay
-          // accepted so a phone still running the previous version can log.
+          // six time-of-day buckets replaced five, which replaced the four
+          // meals; the old values stay accepted so a phone still running an
+          // earlier version can log.
           && request.resource.data.get('meal', 'snack') in [
-               'morning', 'midday', 'afternoon', 'evening', 'late',
+               'overnight', 'early', 'morning', 'afternoon', 'evening', 'night',
+               'midday', 'late',
                'breakfast', 'lunch', 'dinner', 'snack'];
 
         // An edit may change the amount (and the nutrition that scales with
@@ -192,7 +194,8 @@ service cloud.firestore {
           && request.resource.data.servings > 0
           && request.resource.data.servings <= 50
           && request.resource.data.get('meal', 'snack') in [
-               'morning', 'midday', 'afternoon', 'evening', 'late',
+               'overnight', 'early', 'morning', 'afternoon', 'evening', 'night',
+               'midday', 'late',
                'breakfast', 'lunch', 'dinner', 'snack'];
 
         allow delete: if isFamily() && familyId == myFamilyId();

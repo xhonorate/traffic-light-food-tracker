@@ -85,6 +85,36 @@
   --tl-grid: #1e293b;
 }
 
+/* ---------------------------------------------------------------------------
+   Time-of-day colors (components/meals.ts). Each slot is a soft tint: a pale
+   background, dark text and a thin edge in the same hue, plus a stronger
+   accent for the heading dot and the picker's selected ring. All six are
+   built alike in OKLCH (tint L 0.955, text L 0.43 or below, accent L ~0.52),
+   so no slot reads louder than another.
+
+   Overnight indigo, early amber (sunrise), morning ocean blue, afternoon
+   teal, evening violet, night blue. Text is 7.2:1 or better on its tint in
+   both modes. Early's amber sits between the red and yellow food marks'
+   hues, but only ever as a pale tint or a small dot beside its word.
+   --------------------------------------------------------------------------- */
+:root {
+  --tod-overnight-bg: #eeeffc; --tod-overnight-ink: #403d80; --tod-overnight-edge: #cacdf8; --tod-overnight-accent: #5f5eab;
+  --tod-early-bg: #feede0;     --tod-early-ink: #75410b;     --tod-early-edge: #f9c59c;     --tod-early-accent: #ac6212;
+  --tod-morning-bg: #e3f3fd;   --tod-morning-ink: #084d6f;   --tod-morning-edge: #acd8f4;   --tod-morning-accent: #11719f;
+  --tod-afternoon-bg: #d7f7fd; --tod-afternoon-ink: #0d515b; --tod-afternoon-edge: #a3dce7; --tod-afternoon-accent: #137684;
+  --tod-evening-bg: #f3edfe;   --tod-evening-ink: #543678;   --tod-evening-edge: #d9c8f2;   --tod-evening-accent: #7756a1;
+  --tod-night-bg: #e9f1fd;     --tod-night-ink: #214682;     --tod-night-edge: #bad2f9;     --tod-night-accent: #3e68ad;
+}
+
+.dark {
+  --tod-overnight-bg: #2c2c4e; --tod-overnight-ink: #dcdffd; --tod-overnight-edge: #464777; --tod-overnight-accent: #9798f9;
+  --tod-early-bg: #46280c;     --tod-early-ink: #fddabf;     --tod-early-edge: #764516;     --tod-early-accent: #f59740;
+  --tod-morning-bg: #0a344b;   --tod-morning-ink: #c5e7fd;   --tod-morning-edge: #175373;   --tod-morning-accent: #35b0f1;
+  --tod-afternoon-bg: #04373f; --tod-afternoon-ink: #bcebf4; --tod-afternoon-edge: #0d5762; --tod-afternoon-accent: #25b8cd;
+  --tod-evening-bg: #362849;   --tod-evening-ink: #e8dafd;   --tod-evening-edge: #564271;   --tod-evening-accent: #b68dec;
+  --tod-night-bg: #1e304e;     --tod-night-ink: #d2e2fd;     --tod-night-edge: #324d78;     --tod-night-accent: #71a4fa;
+}
+
 /* Dark mode follows an explicit `.dark` class on <html> so the toggle can
    override the OS preference in both directions. */
 @custom-variant dark (&:where(.dark, .dark *));

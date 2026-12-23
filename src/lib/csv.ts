@@ -117,8 +117,9 @@ export const ENTRY_HEADERS = [
   "date", "time", "client", "food", "brand", "portion", "color", "auto_color",
   "overridden", "kcal", "fat_g", "sugars_g", "protein_g",
   // Added after the original format, at the end so its columns keep their
-  // places. `meal` is the time of day (morning, midday, afternoon, evening,
-  // late), or the meal on entries logged before those existed; `custom` says
+  // places. `meal` is the time of day (overnight, early, morning,
+  // afternoon, evening, night), or a retired value on older entries (midday,
+  // late; before those, the meal); `custom` says
   // whether the family typed the food in themselves.
   "meal", "custom",
 ];

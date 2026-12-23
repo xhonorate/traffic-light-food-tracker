@@ -99,9 +99,9 @@ export default function Logger() {
     [entries, date],
   );
 
-  // The day's log grouped by time of day, in order. Entries from before the
-  // buckets keep their meal (Breakfast, Lunch...) after them, and entries
-  // from before meals existed collect under "Other" at the end.
+  // The day's log grouped by time of day, in order. Entries filed under a
+  // retired value (Midday, Late, Breakfast, Lunch...) keep it after them, and
+  // entries from before meals existed collect under "Other" at the end.
   const mealGroups = useMemo(() => {
     const groups: { key: string; label: string; entries: LogEntry[] }[] = [
       ...MEALS.map((m) => ({ key: m.value, label: m.label, entries: [] as LogEntry[] })),
@@ -255,24 +255,22 @@ export default function Logger() {
         ))}
       </div>
 
-      {/* One add button per time of day. Five do not fit across a phone, so
-          they sit three over two there (a six-column grid, the bottom pair
-          half again as wide) and in one row from the small breakpoint. */}
+      {/* One add button per time of day: three over three on a phone, one
+          row from the small breakpoint. */}
       <div
         role="group"
-        aria-label="Add a food eaten in the…"
-        className="mb-4 grid grid-cols-6 gap-2 sm:grid-cols-5"
+        aria-label="Add a food by time of day"
+        className="mb-4 grid grid-cols-3 gap-2 sm:grid-cols-6"
       >
-        {MEALS.map((m, i) => (
+        {MEALS.map((m) => (
           <button
             key={m.value}
             onClick={() => setAddingTo(m.value)}
             disabled={isFuture(date)}
-            aria-label={`Add a food eaten in the ${m.label.toLowerCase()}, ${m.hours}`}
+            aria-label={`Add a food: ${m.label}, ${m.hours}`}
             className={cx(
-              "tap flex h-16 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-sm transition sm:col-span-1",
-              i < 3 ? "col-span-2" : "col-span-3",
-              "hover:brightness-105 active:brightness-95 disabled:cursor-not-allowed disabled:opacity-50",
+              "tap flex h-16 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 shadow-sm transition",
+              "hover:brightness-[0.97] active:brightness-[0.93] dark:hover:brightness-115 dark:active:brightness-125 disabled:cursor-not-allowed disabled:opacity-50",
               MEAL_STYLE[m.value].fill,
             )}
           >
